@@ -377,7 +377,7 @@ class WebhookReceiverTest extends TestCase
             'erxPatientPKUuid' => 'erx-patient-new-0001',
         ];
 
-        // As staging sends it: no type on the item, no patient, the event in the path.
+        // As the backend sends it: no type on the item, no patient, the event in the path.
         $result = $this->receiver()->handle(
             self::SECRET,
             $this->push([

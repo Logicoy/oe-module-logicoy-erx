@@ -57,4 +57,34 @@ class CredentialStoreTest extends TestCase
             $this->assertSame('', CredentialStore::clinicianPkUuid($credential));
         }
     }
+
+    /**
+     * Pharmacy messages are matched to the prescriber they are addressed to
+     * by whichever identifier the backend stamped on them.
+     */
+    public function testEveryIdentifierIsOfferedOnceForMatchingNotifications(): void
+    {
+        $this->assertSame(
+            ['draft-uuid', 'send-uuid'],
+            CredentialStore::clinicianIdentifiers([
+                'erx_clinician_user_uuid' => 'draft-uuid',
+                'erx_clinician_user_pk_uuid' => ' send-uuid ',
+            ])
+        );
+        $this->assertSame(
+            ['clinician-uuid'],
+            CredentialStore::clinicianIdentifiers([
+                'erx_clinician_user_uuid' => 'clinician-uuid',
+                'erx_clinician_user_pk_uuid' => 'clinician-uuid',
+            ])
+        );
+        $this->assertSame(['clinician-uuid'], CredentialStore::clinicianIdentifiers([
+            'erx_clinician_user_pk_uuid' => 'clinician-uuid',
+        ]));
+        // An administrator on the practice row: nothing is addressed to them.
+        $this->assertSame([], CredentialStore::clinicianIdentifiers([
+            'erx_clinician_user_uuid' => null,
+            'erx_clinician_user_pk_uuid' => '',
+        ]));
+    }
 }

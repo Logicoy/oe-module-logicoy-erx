@@ -4,7 +4,9 @@
  * pharmacy's description of them and the ways to give it one: add them to
  * OpenEMR, link an existing chart, or deny without one.
  *
- * Used on the prescribing screen (one patient) and the inbox (the facility).
+ * Used on the prescribing screen (one patient) and the inbox (every
+ * patient). Either way the server returns only the signed-in prescriber's
+ * requests.
  * A response is queued, not sent inline; the background worker transmits it
  * and the list shows it as on its way until then.
  *
@@ -73,8 +75,9 @@
             + '</div>';
     }
 
-    // Requests per page. The inbox lists a whole facility's open requests;
-    // the prescribing screen one patient's, which rarely needs a second page.
+    // Requests per page. The inbox lists the prescriber's open requests across
+    // patients; the prescribing screen one patient's, which rarely needs a
+    // second page.
     var PAGE_SIZE = 10;
 
     function Requests(box, options) {

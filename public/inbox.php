@@ -3,13 +3,16 @@
 /**
  * Pharmacy request inbox.
  *
- * Every renewal, change and new prescription request awaiting a response at
- * the prescriber's facility, including requests for patients this install
- * never synced — those still need an answer, and a new prescription request
- * for them offers to add the patient to OpenEMR or link an existing chart
- * first. Below them, a read-only record of
- * pharmacy answers to cancel requests and of requests already answered. Everything dynamic goes through
- * api.php; nothing is sent from this page directly.
+ * Every renewal, change and new prescription request addressed to the
+ * signed-in prescriber at the facility they are prescribing at, including
+ * requests for patients this install never synced — those still need an
+ * answer, and a new prescription request for them offers to add the patient
+ * to OpenEMR or link an existing chart first. Below them, a read-only record
+ * of pharmacy answers to cancel requests and of requests already answered.
+ * Pharmacy messages are per user: the scope is applied in api.php from the
+ * clinician identifiers on the user's credential, not chosen here.
+ * Everything dynamic goes through api.php; nothing is sent from this page
+ * directly.
  *
  * @package   OpenEMR Module: LogiCoy eRx
  * @license   https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
@@ -65,8 +68,9 @@ $csrf = CsrfUtils::collectCsrfToken(SessionWrapperFactory::getInstance()->getAct
         <button class="btn btn-link btn-sm" id="btn-refresh"><?php echo xlt('Refresh'); ?></button>
     </div>
     <p class="text-muted">
-        <?php echo xlt('Renewal, change and new prescription requests from pharmacies awaiting a response at'); ?>
+        <?php echo xlt('Renewal, change and new prescription requests from pharmacies addressed to you at'); ?>
         <?php echo text($facilityName ?: xl('this facility')); ?>.
+        <?php echo xlt('Requests addressed to another prescriber are shown in their inbox.'); ?>
         <?php echo xlt('New requests arrive when LogiCoy pushes them or the background worker polls.'); ?>
         <?php echo xlt('A request for a patient with no chart here can be added to OpenEMR'); ?>
         <?php echo xlt('or linked to an existing chart from its review.'); ?>
@@ -106,7 +110,7 @@ $csrf = CsrfUtils::collectCsrfToken(SessionWrapperFactory::getInstance()->getAct
     (function () {
         var patientUrl = function (pid) { return 'prescribe.php?pid=' + encodeURIComponent(pid); };
         var requests = new window.ErxRequests(document.getElementById('requests'), {
-            scope: 'facility',
+            scope: 'user',
             showPatient: true,
             patientUrl: patientUrl
         });

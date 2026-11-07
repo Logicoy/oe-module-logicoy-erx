@@ -294,6 +294,14 @@ try {
         ]);
     }
 
+    // The top bar badge: how many requests wait on the signed-in prescriber.
+    if ($action === 'pharmacy-request-count') {
+        $respond(200, ['count' => (new NotificationStore())->countAwaitingForPrescriber(
+            $facilityId,
+            CredentialStore::clinicianIdentifiers($credential)
+        )]);
+    }
+
     // The inbox's read-only record: cancel answers and requests answered here.
     if ($action === 'pharmacy-updates') {
         $respond(200, ['updates' => array_map(static function (array $r): array {
@@ -318,20 +326,33 @@ try {
                 // Cleared once the outcome lookup succeeds.
                 'lastError' => (string)$r['last_error'],
             ];
-        }, (new NotificationStore())->listRecentUpdates($facilityId))]);
+        }, (new NotificationStore())->listRecentUpdates(
+            $facilityId,
+            30,
+            200,
+            CredentialStore::clinicianIdentifiers($credential),
+            $userId
+        ))]);
     }
 
-    // Pharmacy-initiated requests. Scoped to the facility rather than a
-    // patient: the inbox lists them across patients, and a request can name a
-    // patient this install never synced.
+    // Pharmacy-initiated requests. Scoped to the signed-in prescriber rather
+    // than the facility: a pharmacy addresses a request to one clinician, and
+    // the backend refuses an answer from anyone else. The inbox lists them
+    // across patients, and a request can name a patient this install never
+    // synced.
     if (str_starts_with($action, 'pharmacy-request')) {
         $notifications = new NotificationStore();
 
         if ($action === 'pharmacy-requests') {
-            // The inbox asks for the whole facility explicitly; otherwise $pid
+            // The inbox asks for every patient explicitly; otherwise $pid
             // would fall back to whichever chart is open in the session.
-            $wholeFacility = ($_REQUEST['scope'] ?? '') === 'facility';
-            $rows = $notifications->listActionable($facilityId, $wholeFacility || $pid <= 0 ? null : $pid);
+            $allPatients = ($_REQUEST['scope'] ?? '') === 'user';
+            $rows = $notifications->listActionable(
+                $facilityId,
+                $allPatients || $pid <= 0 ? null : $pid,
+                100,
+                CredentialStore::clinicianIdentifiers($credential)
+            );
             $respond(200, ['requests' => array_map(static fn(array $r): array => [
                 'notificationUuid' => $r['erx_notification_uuid'],
                 'type' => PharmacyRequestMapper::typeForNotification((string)$r['rx_type']),
@@ -368,7 +389,7 @@ try {
         $addressedTo = trim((string)$request['erx_clinician_uuid']);
         if (
             $addressedTo !== ''
-            && !in_array($addressedTo, [$clinicianUuid, CredentialStore::clinicianPkUuid($credential)], true)
+            && !in_array($addressedTo, CredentialStore::clinicianIdentifiers($credential), true)
         ) {
             $respond(403, [
                 'error' => xl('This request is addressed to') . ' '

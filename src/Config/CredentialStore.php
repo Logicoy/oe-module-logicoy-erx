@@ -124,9 +124,9 @@ class CredentialStore
      *
      * A prescriber has one identifier, not two. /v1/clinician/add returns it as
      * erxClinicianUserPKUuid; the draft endpoints name the same value
-     * erxClinicianUserUuid. LogiCoy's own SDK flow resolves it this way round
-     * too, so a row that only carries the PK uuid — which is every row the
-     * credentials screen writes — still has what the draft endpoints need.
+     * erxClinicianUserUuid. A row that only carries the PK uuid — which is
+     * every row the credentials screen writes — still has what the draft
+     * endpoints need.
      *
      * @param array<string, mixed> $credential
      */
@@ -145,6 +145,25 @@ class CredentialStore
     {
         return trim((string)($credential['erx_clinician_user_pk_uuid'] ?? ''))
             ?: trim((string)($credential['erx_clinician_user_uuid'] ?? ''));
+    }
+
+    /**
+     * Every identifier a notification may name this prescriber by.
+     *
+     * The backend stamps a notification with clinicianPKUuid; which of the two
+     * stored values that matches depends on how the credential was loaded, so
+     * both are offered. Empty for a credential with no clinician, such as a
+     * practice row an administrator signs in under.
+     *
+     * @param array<string, mixed> $credential
+     * @return array<int, string>
+     */
+    public static function clinicianIdentifiers(array $credential): array
+    {
+        return array_values(array_unique(array_filter([
+            trim((string)($credential['erx_clinician_user_uuid'] ?? '')),
+            trim((string)($credential['erx_clinician_user_pk_uuid'] ?? '')),
+        ], static fn(string $id): bool => $id !== '')));
     }
 
     /**

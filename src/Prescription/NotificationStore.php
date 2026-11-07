@@ -117,17 +117,31 @@ class NotificationStore implements NotificationStoreInterface
 
     /**
      * Requests for the inbox or a patient's screen: anything still owed an
-     * answer or on its way, newest first.
+     * answer or on its way, soonest due first.
      *
+     * Pharmacy messages are the prescriber's, not the facility's: a request
+     * is shown to the prescriber it is addressed to, identified by the
+     * clinician identifiers on their credential. A request that names no
+     * clinician cannot be routed, so it is shown to everyone at the facility
+     * rather than to no one.
+     *
+     * @param array<int, string> $addressedTo the signed-in prescriber's
+     *        clinician identifiers, from CredentialStore::clinicianIdentifiers()
      * @return array<int, array<string, mixed>>
      */
-    public function listActionable(int $facilityId, ?int $pid = null, int $limit = 100): array
-    {
+    public function listActionable(
+        int $facilityId,
+        ?int $pid = null,
+        int $limit = 100,
+        array $addressedTo = []
+    ): array {
         $sql = 'SELECT id, erx_notification_uuid, facility_id, pid, rx_type, erx_medication_uuid, '
             . 'erx_clinician_uuid, patient_name, clinician_name, message, priority, reply_required, '
             . 'requested_at, due_at, state, response_code, responded_at, last_error '
             . 'FROM ' . self::TABLE . ' WHERE facility_id = ? AND state IN (?, ?, ?)';
         $binds = [$facilityId, self::STATE_OPEN, self::STATE_RESPONSE_QUEUED, self::STATE_RESPONSE_FAILED];
+
+        $sql .= ' AND ' . self::addressedClause('erx_clinician_uuid', $addressedTo, $binds);
 
         if ($pid !== null) {
             $sql .= ' AND pid = ?';
@@ -145,10 +159,28 @@ class NotificationStore implements NotificationStoreInterface
      * Joined to the prescription each concerns; rx_status is NULL for an Rx
      * this install did not send.
      *
+     * Scoped like listActionable(): what was addressed to this prescriber,
+     * plus what they answered themselves, so a request they covered for a
+     * colleague does not vanish from their record once sent.
+     *
+     * @param array<int, string> $addressedTo the signed-in prescriber's clinician identifiers
+     * @param int|null $userId the signed-in OpenEMR user, matched against responded_by
      * @return array<int, array<string, mixed>>
      */
-    public function listRecentUpdates(int $facilityId, int $days = 30, int $limit = 200): array
-    {
+    public function listRecentUpdates(
+        int $facilityId,
+        int $days = 30,
+        int $limit = 200,
+        array $addressedTo = [],
+        ?int $userId = null
+    ): array {
+        $binds = [$facilityId, self::TYPE_CANCEL_RESPONSE, self::STATE_RESPONDED, max(1, $days)];
+        $scope = self::addressedClause('n.erx_clinician_uuid', $addressedTo, $binds);
+        if ($userId !== null && $userId > 0) {
+            $scope = '(' . $scope . ' OR n.responded_by = ?)';
+            $binds[] = $userId;
+        }
+
         return QueryUtils::fetchRecords(
             'SELECT n.erx_notification_uuid, n.pid, n.rx_type, n.patient_name, n.clinician_name, n.message, '
             . 'n.state, n.response_code, n.responded_at, n.created_at, n.processed_at, n.last_error, '
@@ -160,9 +192,34 @@ class NotificationStore implements NotificationStoreInterface
             . 'LEFT JOIN users u ON u.id = n.responded_by '
             . 'WHERE n.facility_id = ? AND (n.rx_type = ? OR n.state = ?) '
             . 'AND COALESCE(n.responded_at, n.created_at) >= NOW() - INTERVAL ? DAY '
+            . 'AND ' . $scope . ' '
             . 'ORDER BY happened_at DESC, n.id DESC LIMIT ' . (int)$limit,
-            [$facilityId, self::TYPE_CANCEL_RESPONSE, self::STATE_RESPONDED, max(1, $days)]
+            $binds
         );
+    }
+
+    /**
+     * The SQL for "addressed to this prescriber, or to nobody in particular".
+     *
+     * Appends its binds to $binds in the order the placeholders appear.
+     *
+     * @param array<int, string> $addressedTo
+     * @param array<int, mixed> $binds
+     */
+    private static function addressedClause(string $column, array $addressedTo, array &$binds): string
+    {
+        $clause = "(" . $column . " IS NULL OR " . $column . " = ''";
+        $addressedTo = array_values(array_unique(array_filter(
+            array_map(static fn($id): string => trim((string)$id), $addressedTo),
+            static fn(string $id): bool => $id !== ''
+        )));
+
+        if ($addressedTo !== []) {
+            $clause .= ' OR ' . $column . ' IN (' . implode(', ', array_fill(0, count($addressedTo), '?')) . ')';
+            array_push($binds, ...$addressedTo);
+        }
+
+        return $clause . ')';
     }
 
     public function attachPatient(
@@ -195,12 +252,39 @@ class NotificationStore implements NotificationStoreInterface
         return (int)QueryUtils::fetchSingleValue('SELECT ROW_COUNT() AS c', 'c', []) > 0;
     }
 
-    public function countAwaitingForPatient(int $pid): int
+    /**
+     * Open requests across every patient at a facility, for the badge in
+     * OpenEMR's top bar. Scoped to the prescriber like listActionable().
+     *
+     * @param array<int, string> $addressedTo the signed-in prescriber's clinician identifiers
+     */
+    public function countAwaitingForPrescriber(int $facilityId, array $addressedTo): int
     {
+        $binds = [$facilityId, self::STATE_OPEN, self::STATE_RESPONSE_FAILED];
+        $scope = self::addressedClause('erx_clinician_uuid', $addressedTo, $binds);
+
         return (int)QueryUtils::fetchSingleValue(
-            'SELECT COUNT(*) AS c FROM ' . self::TABLE . ' WHERE pid = ? AND state IN (?, ?)',
+            'SELECT COUNT(*) AS c FROM ' . self::TABLE . ' WHERE facility_id = ? AND state IN (?, ?) AND ' . $scope,
             'c',
-            [$pid, self::STATE_OPEN, self::STATE_RESPONSE_FAILED]
+            $binds
+        );
+    }
+
+    /**
+     * Open requests on a chart for the chart card's badge, scoped to the
+     * prescriber looking at it like listActionable().
+     *
+     * @param array<int, string> $addressedTo the signed-in prescriber's clinician identifiers
+     */
+    public function countAwaitingForPatient(int $pid, array $addressedTo = []): int
+    {
+        $binds = [$pid, self::STATE_OPEN, self::STATE_RESPONSE_FAILED];
+        $scope = self::addressedClause('erx_clinician_uuid', $addressedTo, $binds);
+
+        return (int)QueryUtils::fetchSingleValue(
+            'SELECT COUNT(*) AS c FROM ' . self::TABLE . ' WHERE pid = ? AND state IN (?, ?) AND ' . $scope,
+            'c',
+            $binds
         );
     }
 

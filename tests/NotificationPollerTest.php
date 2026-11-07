@@ -296,7 +296,7 @@ class NotificationPollerTest extends TestCase
 
 
     /**
-     * /v1/pharmacy-initiated/new-rx/get-details, as staging documents it.
+     * /v1/pharmacy-initiated/new-rx/get-details, as the backend documents it.
      *
      * @return array<string, mixed>
      */

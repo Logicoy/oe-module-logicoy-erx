@@ -12,16 +12,22 @@
 
 namespace LogiCoy\ERx;
 
+use LogiCoy\ERx\Config\CredentialStore;
+use LogiCoy\ERx\Config\FacilityResolver;
 use LogiCoy\ERx\Config\GlobalConfig;
 use LogiCoy\ERx\Config\ProviderProfileForm;
+use LogiCoy\ERx\Config\SessionContext;
 use LogiCoy\ERx\Prescription\NotificationStore;
 use LogiCoy\ERx\Queue\BackgroundSync;
 use LogiCoy\ERx\Smart\SmartLaunchHelper;
 use OpenEMR\Common\Acl\AclMain;
+use OpenEMR\Common\Csrf\CsrfUtils;
 use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\Common\Logging\SystemLogger;
+use OpenEMR\Common\Session\SessionWrapperFactory;
 use OpenEMR\Events\Core\ScriptFilterEvent;
 use OpenEMR\Events\Globals\GlobalsInitializedEvent;
+use OpenEMR\Events\Main\Tabs\RenderEvent as TabsRenderEvent;
 use OpenEMR\Events\PatientDemographics\RenderEvent;
 use OpenEMR\Events\User\UserCreatedEvent;
 use OpenEMR\Events\User\UserEditRenderEvent;
@@ -85,6 +91,17 @@ class Bootstrap
             MenuEvent::MENU_UPDATE,
             [$this, 'addMenuItem']
         );
+
+        // A pharmacy messages button in OpenEMR's top bar, next to the user
+        // menu, with a count of requests waiting on the signed-in prescriber.
+        // The event fires inside main.php's navbar; absent on an OpenEMR too
+        // old to have it, in which case the inbox is reached from the menu.
+        if (class_exists(TabsRenderEvent::class)) {
+            $this->eventDispatcher->addListener(
+                TabsRenderEvent::EVENT_BODY_RENDER_NAV,
+                [$this, 'renderPharmacyMessagesButton']
+            );
+        }
 
         // The eRx fields on the OpenEMR user screens. Core sets aside a full
         // width cell inside its own form for module content and fires these
@@ -213,7 +230,7 @@ class Bootstrap
         echo '<p class="card-text text-muted">'
             . text(xl('Electronic prescribing through the LogiCoy network.'))
             . '</p>';
-        $awaiting = $this->countAwaitingRequests((int)$pid);
+        $awaiting = $this->countAwaitingRequests((int)$pid, $this->currentClinicianIdentifiers());
         if ($awaiting > 0) {
             echo '<p class="card-text"><span class="badge badge-warning">'
                 . text((string)$awaiting) . '</span> '
@@ -228,25 +245,109 @@ class Bootstrap
     }
 
     /**
-     * Requests on this chart the prescriber still owes a pharmacy an answer on.
+     * Requests on this chart the signed-in prescriber still owes a pharmacy
+     * an answer on. Pharmacy messages are per user, so the badge counts only
+     * what is addressed to them (or to nobody), as the inbox does.
      *
      * The demographics page must render whatever happens here: before the
      * 1.0.7 upgrade has run, the table does not exist yet. Check for it first
      * rather than relying on the catch — when a bound query fails to prepare,
      * ADOdb's mysqli driver echoes the SQL into the page before QueryUtils
      * throws. existsTable() runs unbound, which takes the quiet path.
+     *
+     * @param array<int, string> $addressedTo
      */
-    private function countAwaitingRequests(int $pid): int
+    private function countAwaitingRequests(int $pid, array $addressedTo): int
     {
         try {
             if (!QueryUtils::existsTable(NotificationStore::TABLE)) {
                 $this->logger->debug('LogiCoy eRx notification table missing; disable and re-enable the module');
                 return 0;
             }
-            return (new NotificationStore())->countAwaitingForPatient($pid);
+            return (new NotificationStore())->countAwaitingForPatient($pid, $addressedTo);
         } catch (Throwable $e) {
             $this->logger->debug('LogiCoy eRx request count unavailable', ['error' => $e->getMessage()]);
             return 0;
+        }
+    }
+
+    /**
+     * The pharmacy messages button in the top bar of main.php: the same
+     * shape as core's message envelope, shown only while a request is waiting
+     * on the signed-in prescriber, with the count as its badge. The page
+     * script in erx-topbar.js keeps the count current and opens the inbox
+     * in the module's tab, the way the menu does.
+     *
+     * main.php must render whatever happens here, so every failure is logged
+     * and nothing is drawn.
+     */
+    public function renderPharmacyMessagesButton(): void
+    {
+        try {
+            if (!AclMain::aclCheckCore(self::ACL_SECTION, self::ACL_SUBSECTION)) {
+                return;
+            }
+            if (!QueryUtils::existsTable(NotificationStore::TABLE)) {
+                return;
+            }
+
+            $facilityId = (new FacilityResolver())->resolve(
+                SessionContext::values(['authUserID', 'facilityId', FacilityResolver::SESSION_KEY]),
+                $GLOBALS
+            );
+            $count = (new NotificationStore())->countAwaitingForPrescriber(
+                $facilityId,
+                $this->currentClinicianIdentifiers()
+            );
+            $csrf = CsrfUtils::collectCsrfToken(SessionWrapperFactory::getInstance()->getActiveSession());
+
+            $config = [
+                'apiUrl' => $this->getPublicPath() . 'api.php',
+                'inboxUrl' => $this->getPublicPath() . 'index.php?tab=inbox',
+                'csrfToken' => $csrf,
+                'count' => $count,
+                // Seconds between refreshes of the count. Pushed requests
+                // reach the inbox in seconds; the badge follows within this.
+                'refreshSeconds' => 60,
+            ];
+
+            echo '<span id="logicoy-erx-topbar" class="ml-2"' . ($count > 0 ? '' : ' hidden') . '>'
+                . '<a class="btn btn-secondary btn-sm" href="#" id="logicoy-erx-topbar-btn" '
+                . 'title="' . attr(xl('Pharmacy messages awaiting your response')) . '">'
+                . '<i class="fa fa-prescription-bottle-alt"></i>&nbsp;'
+                . '<span class="badge badge-primary" id="logicoy-erx-topbar-count">'
+                . text((string)$count) . '</span>'
+                . '</a></span>' . "\n";
+            echo '<script>window.logicoyErxTopBar = '
+                . json_encode($config, JSON_THROW_ON_ERROR | JSON_HEX_TAG) . ';</script>' . "\n";
+            echo '<script src="' . attr($this->getPublicPath() . self::assetUrl('erx-topbar.js')) . '"></script>' . "\n";
+        } catch (Throwable $e) {
+            $this->logger->debug('LogiCoy eRx top bar button not rendered', ['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * The clinician identifiers the signed-in user prescribes under at the
+     * facility they are working at: the same credential api.php resolves for
+     * them. Empty when they hold none, such as an administrator, who then
+     * sees only requests addressed to nobody.
+     *
+     * @return array<int, string>
+     */
+    private function currentClinicianIdentifiers(): array
+    {
+        try {
+            $facilityId = (new FacilityResolver())->resolve(
+                SessionContext::values(['authUserID', 'facilityId', FacilityResolver::SESSION_KEY]),
+                $GLOBALS
+            );
+            $userId = SessionContext::getInt('authUserID');
+            $credential = (new CredentialStore())->getCredential($facilityId, $userId ?: null);
+
+            return $credential === null ? [] : CredentialStore::clinicianIdentifiers($credential);
+        } catch (Throwable $e) {
+            $this->logger->debug('LogiCoy eRx prescriber lookup unavailable', ['error' => $e->getMessage()]);
+            return [];
         }
     }
 

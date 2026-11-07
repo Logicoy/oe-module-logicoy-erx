@@ -9,13 +9,13 @@
  *
  *   php scripts/load_credential.php --list
  *   php scripts/load_credential.php \
- *       --facility=1 \
- *       --client-id=ce9f5dd7-00c2-42a4-a6b8-7b3578aae436 \
+ *       --facility=<facility id> \
+ *       --client-id=<client id> \
  *       --key=/secure/path/partner_private.key \
- *       --practice-uuid=8d1d7c62-e895-4647-b4cd-8d56be850369 \
- *       --location-uuid=16373c5f-5a6e-4df3-b622-78d6bac89210 \
- *       --clinician-uuid=8398d9e1-b463-4cf4-911b-a9e9a53b4b52 \
- *       --clinician-pk-uuid=0c398278-14ea-4ee2-a9d9-fe3567431d6f
+ *       --practice-uuid=<practice uuid> \
+ *       --location-uuid=<location uuid> \
+ *       --clinician-uuid=<clinician uuid> \
+ *       --clinician-pk-uuid=<clinician pk uuid>
  *
  * @package   OpenEMR Module: LogiCoy eRx
  * @license   https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3

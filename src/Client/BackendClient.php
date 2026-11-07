@@ -30,7 +30,7 @@ class BackendClient
     // The ERX -> EPCS flip the update endpoint cannot do: validates the DEA,
     // assigns EPCS roles, registers the prescriber with Surescripts at
     // controlled substance service levels, and starts ID.me proofing in the
-    // same call. Irreversible. In the staging spec only, as of 2026-10-17.
+    // same call. Irreversible.
     public const ENDPOINT_CLINICIAN_UPGRADE_EPCS = '/v1/clinician/upgrade-to-epcs';
     public const ENDPOINT_CLINICIAN_UPGRADE_EPCS_STATUS = '/v1/clinician/upgrade-to-epcs/status';
 
@@ -71,16 +71,15 @@ class BackendClient
     public const ENDPOINT_RXCANCEL_STATUS = '/v1/prescription/rx-cancel/check-status';
     public const ENDPOINT_RXFILL_STATUS = '/v1/prescription/rx-fill/check-status';
     public const ENDPOINT_RXNEW_VERIFICATION_STATUS = '/v1/prescription/rxnew/get-pending-verification-status';
-    // Inbound. These are the real endpoints, taken from the LogiCoy SDK — an
-    // earlier guess at /v1/prescription/inbound/* was wrong.
+    // Inbound.
     public const ENDPOINT_NOTIFICATIONS = '/v1/notifications/get';
     public const ENDPOINT_RXRENEWAL_GET = '/v1/rxrenewal/get-details';
     public const ENDPOINT_RXRENEWAL_RESPOND = '/v1/rxrenewal/send-response';
     public const ENDPOINT_RXCHANGE_GET = '/v1/rxchange/get-details';
     public const ENDPOINT_RXCHANGE_RESPOND = '/v1/rxchange/send-response';
-    // A pharmacy asking for a new prescription on a patient's behalf. In the
-    // staging spec only, as of 2026-10-26. get-details also creates the
-    // patient on the eRx side when the pharmacy's patient is unknown there.
+    // A pharmacy asking for a new prescription on a patient's behalf.
+    // get-details also creates the patient on the eRx side when the
+    // pharmacy's patient is unknown there.
     public const ENDPOINT_PHARMACY_NEW_RX_GET = '/v1/pharmacy-initiated/new-rx/get-details';
     public const ENDPOINT_PHARMACY_NEW_RX_RESPOND = '/v1/pharmacy-initiated/new-rx/send-response';
     public const ENDPOINT_RXHISTORY_GET = '/v1/rxhistory/get/details';
