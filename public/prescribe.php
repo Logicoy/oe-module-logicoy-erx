@@ -23,11 +23,13 @@ use LogiCoy\ERx\Identity\IdmeMfaService;
 use LogiCoy\ERx\Identity\IdmeMfaSessionStore;
 use LogiCoy\ERx\Identity\IdmeVerificationService;
 use LogiCoy\ERx\Identity\IdmeVerificationStore;
+use LogiCoy\ERx\Prescription\PatientPharmacy;
 use LogiCoy\ERx\Prescription\PatientReadiness;
 use LogiCoy\ERx\Prescription\PatientSync;
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Common\Csrf\CsrfUtils;
 use OpenEMR\Common\Database\QueryUtils;
+use OpenEMR\Common\Logging\SystemLogger;
 use OpenEMR\Common\Session\SessionWrapperFactory;
 use OpenEMR\Core\Header;
 
@@ -106,6 +108,15 @@ $vitalsRows = PatientSync::latestVitals($pid);
 $patientProblems = PatientSync::mappedUuid($pid, $facilityId) === null
     ? PatientReadiness::problems(PatientSync::loadPatient($pid) ?? [], $vitalsRows)
     : PatientReadiness::vitalsProblems($dob, $vitalsRows);
+
+// The pharmacy on the chart (Demographics, Choices), offered as a directory
+// search. The screen must open whatever happens to this read.
+$chartPharmacy = null;
+try {
+    $chartPharmacy = PatientPharmacy::forPatient($pid);
+} catch (Throwable $e) {
+    (new SystemLogger())->error('LogiCoy eRx chart pharmacy not read', ['error' => $e->getMessage()]);
+}
 ?>
 <!DOCTYPE html>
 <html>
@@ -280,6 +291,17 @@ $patientProblems = PatientSync::mappedUuid($pid, $facilityId) === null
     <?php endif; ?>
 
     <div id="erx-alert" class="alert" hidden></div>
+
+    <?php
+    // Shown by prescribe.js when this screen sits in its own tab and the
+    // chart open in OpenEMR has moved on to someone else.
+    ?>
+    <div id="erx-chart-mismatch" class="alert alert-warning" role="alert" hidden>
+        <strong><?php echo xlt('Check the patient.'); ?></strong>
+        <?php echo xlt('This screen is prescribing for'); ?>
+        <strong><?php echo text($patientName ?: xl('Unnamed patient')); ?></strong>.
+        <?php echo xlt('The chart now open in OpenEMR is for a different patient.'); ?>
+    </div>
     <div id="erx-toasts" class="erx-toasts" aria-live="polite"></div>
 
     <div class="card mb-3 border-warning" id="requests-card" hidden>
@@ -383,18 +405,36 @@ $patientProblems = PatientSync::mappedUuid($pid, $facilityId) === null
                                  data-keep="<?php echo xla('This draft keeps the pharmacy it was saved with. Search below only to change it.'); ?>"
                                  data-none="<?php echo xla('This draft has no pharmacy yet. Choose one now, or when you send it.'); ?>"></div>
                             <div id="ph-search">
+                                <?php // The pharmacy on the patient's chart, offered as a search (PatientPharmacy). ?>
+                                <div id="ph-chart" class="erx-keep small" hidden
+                                     data-found="<?php echo xla('On the chart for this patient'); ?>"
+                                     data-pick="<?php echo xla('Choose the matching pharmacy below, or change the search.'); ?>"
+                                     data-nearby="<?php echo xla('No pharmacy of that name was found there, so these are the pharmacies in the same area.'); ?>"></div>
                                 <div class="form-row">
-                                    <div class="col-sm-7 mb-2">
+                                    <div class="col-12 mb-2">
                                         <label class="sr-only" for="ph-name"><?php echo xlt('Pharmacy name'); ?></label>
-                                        <input type="text" class="form-control" id="ph-name"
+                                        <input type="text" class="form-control" id="ph-name" maxlength="100"
                                                placeholder="<?php echo xla('Pharmacy name'); ?>">
                                     </div>
-                                    <div class="col-7 col-sm-3 mb-2">
+                                </div>
+                                <div class="form-row">
+                                    <div class="col-12 col-sm-5 mb-2">
+                                        <label class="sr-only" for="ph-city"><?php echo xlt('City'); ?></label>
+                                        <input type="text" class="form-control" id="ph-city" maxlength="60"
+                                               placeholder="<?php echo xla('City'); ?>">
+                                    </div>
+                                    <div class="col-4 col-sm-2 mb-2">
+                                        <label class="sr-only" for="ph-state"><?php echo xlt('State'); ?></label>
+                                        <input type="text" class="form-control text-uppercase" id="ph-state" maxlength="2"
+                                               autocapitalize="characters" placeholder="<?php echo xla('State'); ?>"
+                                               title="<?php echo xla('Two-letter state code, such as CA'); ?>">
+                                    </div>
+                                    <div class="col-4 col-sm-3 mb-2">
                                         <label class="sr-only" for="ph-zip"><?php echo xlt('ZIP'); ?></label>
-                                        <input type="text" class="form-control" id="ph-zip" inputmode="numeric"
+                                        <input type="text" class="form-control" id="ph-zip" inputmode="numeric" maxlength="10"
                                                placeholder="<?php echo xla('ZIP'); ?>">
                                     </div>
-                                    <div class="col-5 col-sm-2 mb-2">
+                                    <div class="col-4 col-sm-2 mb-2">
                                         <button type="button" class="btn btn-outline-primary btn-block" id="btn-ph-search">
                                             <?php echo xlt('Search'); ?>
                                         </button>
@@ -507,18 +547,36 @@ $patientProblems = PatientSync::mappedUuid($pid, $facilityId) === null
         </p>
         <div id="erx-ph-modal-chosen" class="erx-chosen" hidden></div>
         <div id="erx-ph-modal-search">
+            <?php // The pharmacy on the patient's chart, offered as a search (PatientPharmacy). ?>
+            <div id="erx-ph-modal-chart" class="erx-keep small" hidden
+                 data-found="<?php echo xla('On the chart for this patient'); ?>"
+                 data-pick="<?php echo xla('Choose the matching pharmacy below, or change the search.'); ?>"
+                 data-nearby="<?php echo xla('No pharmacy of that name was found there, so these are the pharmacies in the same area.'); ?>"></div>
             <div class="form-row">
-                <div class="col-sm-7 mb-2">
+                <div class="col-12 mb-2">
                     <label class="sr-only" for="erx-ph-modal-name"><?php echo xlt('Pharmacy name'); ?></label>
-                    <input type="text" class="form-control" id="erx-ph-modal-name"
+                    <input type="text" class="form-control" id="erx-ph-modal-name" maxlength="100"
                            placeholder="<?php echo xla('Pharmacy name'); ?>">
                 </div>
-                <div class="col-7 col-sm-3 mb-2">
+            </div>
+            <div class="form-row">
+                <div class="col-12 col-sm-5 mb-2">
+                    <label class="sr-only" for="erx-ph-modal-city"><?php echo xlt('City'); ?></label>
+                    <input type="text" class="form-control" id="erx-ph-modal-city" maxlength="60"
+                           placeholder="<?php echo xla('City'); ?>">
+                </div>
+                <div class="col-4 col-sm-2 mb-2">
+                    <label class="sr-only" for="erx-ph-modal-state"><?php echo xlt('State'); ?></label>
+                    <input type="text" class="form-control text-uppercase" id="erx-ph-modal-state" maxlength="2"
+                           autocapitalize="characters" placeholder="<?php echo xla('State'); ?>"
+                           title="<?php echo xla('Two-letter state code, such as CA'); ?>">
+                </div>
+                <div class="col-4 col-sm-3 mb-2">
                     <label class="sr-only" for="erx-ph-modal-zip"><?php echo xlt('ZIP'); ?></label>
-                    <input type="text" class="form-control" id="erx-ph-modal-zip" inputmode="numeric"
+                    <input type="text" class="form-control" id="erx-ph-modal-zip" inputmode="numeric" maxlength="10"
                            placeholder="<?php echo xla('ZIP'); ?>">
                 </div>
-                <div class="col-5 col-sm-2 mb-2">
+                <div class="col-4 col-sm-2 mb-2">
                     <button type="button" class="btn btn-outline-primary btn-block" id="erx-ph-modal-go">
                         <?php echo xlt('Search'); ?>
                     </button>
@@ -546,6 +604,16 @@ $patientProblems = PatientSync::mappedUuid($pid, $facilityId) === null
         pid: <?php echo js_escape((string)$pid); ?>,
         facilityId: <?php echo js_escape((string)$facilityId); ?>,
         hasCredential: <?php echo $credential === null ? 'false' : 'true'; ?>,
+        // Whether a directory search can be answered at all: a credential and
+        // this user's prescriber registration.
+        canSearch: <?php echo $canPrescribe ? 'true' : 'false'; ?>,
+        // name, city, state, zip and a label, or null (PatientPharmacy).
+        // Free text from the chart, so every character that could end the
+        // script block or a string is written as a \u escape.
+        chartPharmacy: <?php echo json_encode(
+            $chartPharmacy,
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+        ); ?>,
         canPrescribe: <?php echo $canPrescribe && $patientProblems === [] ? 'true' : 'false'; ?>,
         // What happens when a scheduled drug is chosen. A draft may be saved
         // once the prescriber is EPCS and VERIFIED; sending it needs MFA too.

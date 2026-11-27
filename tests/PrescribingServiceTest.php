@@ -268,6 +268,29 @@ class PrescribingServiceTest extends TestCase
         $this->assertSame(['city' => 'Austin'], $filters);
     }
 
+    public function testPharmacySearchSendsTheStateAsStateProvince(): void
+    {
+        $captured = null;
+        $service = new PrescribingService($this->backendReturning([], $captured));
+
+        $service->searchPharmacies($this->credential(), [
+            'organizationName' => 'Synthetic',
+            'city' => 'Testville',
+            'stateProvince' => 'CA',
+            'postalCode' => '90000',
+        ]);
+
+        $this->assertSame(
+            [
+                'organizationName' => 'Synthetic',
+                'city' => 'Testville',
+                'stateProvince' => 'CA',
+                'postalCode' => '90000',
+            ],
+            $captured['payload']['pharmacySearchFilters']
+        );
+    }
+
     public function testControlledNdcLookupReadsTheMatchingResult(): void
     {
         $service = new PrescribingService($this->backendReturning([

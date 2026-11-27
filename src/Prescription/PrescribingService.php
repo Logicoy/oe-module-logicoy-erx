@@ -218,7 +218,7 @@ class PrescribingService
 
     /**
      * @param array<string, mixed> $credential
-     * @param array<string, mixed> $filters organizationName, city, postalCode
+     * @param array<string, mixed> $filters organizationName, city, stateProvince, postalCode
      * @return array<int, array<string, mixed>>
      */
     public function searchPharmacies(array $credential, array $filters): array
@@ -229,6 +229,7 @@ class PrescribingService
                 'pharmacySearchFilters' => array_filter([
                     'organizationName' => $filters['organizationName'] ?? null,
                     'city' => $filters['city'] ?? null,
+                    'stateProvince' => $filters['stateProvince'] ?? null,
                     'postalCode' => $filters['postalCode'] ?? null,
                 ], static fn($v) => $v !== null && $v !== ''),
             ],

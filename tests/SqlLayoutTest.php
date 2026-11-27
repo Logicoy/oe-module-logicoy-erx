@@ -138,6 +138,19 @@ class SqlLayoutTest extends TestCase
         self::assertSame($this->moduleVersion(), end($ends));
     }
 
+    /**
+     * Core records the module version only after running an upgrade file, so
+     * a release without one would leave Manage Modules on the old version.
+     */
+    public function testAnInstallOnTheReleaseBeforeThisOneIsOfferedItsUpgradeFile(): void
+    {
+        $files = $this->filesCoreFinds($this->sqlDir());
+        $newest = (string) array_key_last($files);
+
+        self::assertSame($this->moduleVersion(), $this->endVersion($files[$newest]));
+        self::assertSame([$files[$newest]], $this->filesCoreRuns($this->sqlDir(), $newest));
+    }
+
     public function testFilesInASubfolderAreNotSeen(): void
     {
         // The layout this module shipped up to 1.0.10, rebuilt in a scratch

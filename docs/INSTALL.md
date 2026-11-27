@@ -92,6 +92,9 @@ After the new files are in place, finish the upgrade in OpenEMR:
 2. Click **Upgrade SQL**. It runs the module's upgrade files, which are safe to
    repeat, and the row then shows the new version with the button gone.
 
+Every release has an upgrade file, so the button appears after every update,
+including one that changes nothing in the database (1.0.12 is one).
+
 Module 1.0.11 adds a table (`logicoy_erx_held_draft`) for prescriptions saved
 before a pharmacy is chosen, and **Upgrade SQL** is what creates it. Until it
 exists, saving a draft with no pharmacy is refused with a message saying so;
@@ -544,6 +547,28 @@ treated as the United States.
 
 A draft can be saved without a pharmacy. It is kept in OpenEMR and shown under
 **Drafts** as *No pharmacy yet*; **Send** then asks for the pharmacy.
+
+## 6c. The prescribing screen (from 1.0.12)
+
+**It opens in its own tab.** **Open prescribing** on the patient's LogiCoy eRx
+card opens the screen in a tab of its own, so the chart stays open beside it.
+There is one prescribing tab: opening it for another patient reuses it. If the
+chart is switched to another patient while the tab is still open, the screen
+shows *Check the patient* with the name it is prescribing for.
+
+**Pharmacy search takes a city and a state.** The search has Pharmacy name,
+City, State (the two-letter code) and ZIP. Any one of them is enough, and they
+narrow each other when more than one is filled in.
+
+**The patient's own pharmacy is looked up for you.** When the chart names a
+pharmacy (Demographics, **Choices** section, Pharmacy), the screen fills the
+search with that pharmacy's name and ZIP, or its city and state when it has no
+ZIP, and runs it. The prescriber picks the matching entry from the results.
+OpenEMR's pharmacy list and the LogiCoy directory are separate lists, so the
+screen never selects a pharmacy by itself. If the directory has no pharmacy of
+that name in that place, the search is repeated without the name and the
+screen says so. For this to work the pharmacy needs an address in
+**Administration, Practice, Pharmacies**.
 
 ## 7. Verify
 

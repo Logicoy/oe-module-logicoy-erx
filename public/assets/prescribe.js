@@ -227,21 +227,44 @@
 
     /* ── pharmacy search ─────────────────────────────────── */
 
-    function searchPharmacies() {
-        searchPharmaciesInto($('ph-name'), $('ph-zip'), $('ph-results'), choosePharmacy);
+    // The two places a pharmacy is searched for: the form's pharmacy step
+    // and the send-time picker. Same fields, different ids.
+    function pharmacyFields(prefix) {
+        return {
+            name: $(prefix + '-name'),
+            city: $(prefix + '-city'),
+            state: $(prefix + '-state'),
+            zip: $(prefix + '-zip'),
+            box: $(prefix + '-results'),
+            note: $(prefix + '-chart')
+        };
     }
 
-    // Shared by the form's pharmacy step and the send-time picker.
-    function searchPharmaciesInto(nameEl, zipEl, box, onPick) {
+    var FORM_PHARMACY = 'ph';
+    var PICKER_PHARMACY = 'erx-ph-modal';
+
+    function searchPharmacies() {
+        searchPharmaciesInto(pharmacyFields(FORM_PHARMACY), choosePharmacy);
+    }
+
+    // Shared by the form's pharmacy step and the send-time picker. Resolves
+    // with the number of pharmacies found, or -1 when the search failed.
+    function searchPharmaciesInto(f, onPick) {
+        var box = f.box;
         box.hidden = false;
         box.innerHTML = '<div class="erx-spinner">Searching...</div>';
 
-        call('pharmacy-search', { name: nameEl.value.trim(), zip: zipEl.value.trim() })
+        return call('pharmacy-search', {
+            name: f.name.value.trim(),
+            city: f.city.value.trim(),
+            state: f.state.value.trim().toUpperCase(),
+            zip: f.zip.value.trim()
+        })
             .then(function (data) {
                 var list = data.pharmacies || [];
                 if (!list.length) {
                     box.innerHTML = '<div class="erx-spinner">No pharmacies found.</div>';
-                    return;
+                    return 0;
                 }
                 box.innerHTML = list.map(function (p, i) {
                     var meta = [p.address, p.city, p.state, p.postalCode].filter(Boolean).join(', ');
@@ -258,10 +281,82 @@
                         if (e.key === 'Enter') { e.preventDefault(); pick(); }
                     });
                 });
+                return list.length;
             })
             .catch(function (e) {
                 box.innerHTML = '<div class="erx-spinner">' + esc(e.message) + '</div>';
+                return -1;
             });
+    }
+
+    /* ── the pharmacy on the patient's chart ─────────────── */
+
+    // OpenEMR's pharmacy list and the LogiCoy directory are separate lists,
+    // so the pharmacy recorded on the chart is not selected here: it is
+    // searched for, and the prescriber picks the matching directory entry.
+    var chartPharmacy = cfg.chartPharmacy || null;
+
+    function chartPharmacyNote(f, text) {
+        if (!f.note) { return; }
+        f.note.hidden = !text;
+        f.note.textContent = text || '';
+    }
+
+    // Fill a search with the chart's pharmacy and run it. A name the
+    // directory spells differently finds nothing, so that search is run
+    // once more on the place alone and the note says so.
+    function offerChartPharmacy(prefix, onPick) {
+        var f = pharmacyFields(prefix);
+        if (!chartPharmacy || !f.note) {
+            return;
+        }
+        f.name.value = chartPharmacy.name || '';
+        f.city.value = chartPharmacy.city || '';
+        f.state.value = chartPharmacy.state || '';
+        f.zip.value = chartPharmacy.zip || '';
+
+        var found = f.note.dataset.found + ': ' + (chartPharmacy.label || chartPharmacy.name || '') + '. ';
+        chartPharmacyNote(f, found + f.note.dataset.pick);
+        if (!cfg.canSearch) {
+            return;
+        }
+
+        var hasPlace = !!(f.zip.value || f.city.value);
+        searchPharmaciesInto(f, onPick).then(function (count) {
+            // Only while the fields are still as they were filled: the
+            // prescriber may have started a search of their own meanwhile.
+            if (count !== 0 || !hasPlace || !f.name.value || f.name.value !== (chartPharmacy.name || '')) {
+                return;
+            }
+            f.name.value = '';
+            chartPharmacyNote(f, found + f.note.dataset.nearby);
+            searchPharmaciesInto(f, onPick);
+        });
+    }
+
+    /* ── the chart open in OpenEMR ───────────────────────── */
+
+    // This screen has its own tab, so it can stay open while the chart is
+    // switched to another patient. OpenEMR's main window knows which chart is
+    // open (app_view_model, main/tabs); when that is no longer this screen's
+    // patient a warning is shown. Outside OpenEMR's tabs nothing is known and
+    // nothing is shown.
+    function openChartPid() {
+        try {
+            var data = top.app_view_model && top.app_view_model.application_data;
+            var patient = data && typeof data.patient === 'function' ? data.patient() : null;
+            var pid = patient && typeof patient.pid === 'function' ? patient.pid() : null;
+            return pid === null || pid === undefined ? '' : String(pid);
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function checkOpenChart() {
+        var warning = $('erx-chart-mismatch');
+        if (!warning) { return; }
+        var open = openChartPid();
+        warning.hidden = open === '' || open === String(cfg.pid);
     }
 
     // The last pharmacy chosen, so it comes back for the next new
@@ -610,11 +705,19 @@
         picker.onSend = onSend;
         $('erx-ph-modal-drug').textContent = card.dataset.drug || '';
         $('erx-ph-modal-results').hidden = true;
-        $('erx-ph-modal-name').value = '';
-        $('erx-ph-modal-zip').value = '';
-        // The pharmacy last chosen on this screen is offered first.
+        var f = pharmacyFields(PICKER_PHARMACY);
+        f.name.value = '';
+        f.city.value = '';
+        f.state.value = '';
+        f.zip.value = '';
+        chartPharmacyNote(f, '');
+        // The pharmacy last chosen on this screen is offered first; failing
+        // that, the one on the patient's chart is searched for.
         setPickerPharmacy(lastPharmacy);
         $('erx-ph-modal').hidden = false;
+        if (!picker.pharmacy) {
+            offerChartPharmacy(PICKER_PHARMACY, setPickerPharmacy);
+        }
         (picker.pharmacy ? $('erx-ph-modal-send') : $('erx-ph-modal-name')).focus();
     }
 
@@ -660,8 +763,7 @@
     }
 
     function searchInPicker() {
-        searchPharmaciesInto($('erx-ph-modal-name'), $('erx-ph-modal-zip'), $('erx-ph-modal-results'),
-            setPickerPharmacy);
+        searchPharmaciesInto(pharmacyFields(PICKER_PHARMACY), setPickerPharmacy);
     }
 
     function onPickerKey(e) {
@@ -935,8 +1037,10 @@
             if (e.key === 'Enter') { e.preventDefault(); }
         });
         $('btn-ph-search').addEventListener('click', function (e) { e.preventDefault(); searchPharmacies(); });
-        $('ph-name').addEventListener('keydown', onPharmacyKey);
-        $('ph-zip').addEventListener('keydown', onPharmacyKey);
+        ['name', 'city', 'state', 'zip'].forEach(function (part) {
+            $(FORM_PHARMACY + '-' + part).addEventListener('keydown', onPharmacyKey);
+            $(PICKER_PHARMACY + '-' + part).addEventListener('keydown', onPickerKey);
+        });
         ['sig', 'quantity', 'daysSupply', 'refills'].forEach(function (id) {
             $(id).addEventListener('input', updateMissing);
         });
@@ -948,8 +1052,6 @@
             $('erx-mfa-cancel').addEventListener('click', closeMfa);
         }
         $('erx-ph-modal-go').addEventListener('click', searchInPicker);
-        $('erx-ph-modal-name').addEventListener('keydown', onPickerKey);
-        $('erx-ph-modal-zip').addEventListener('keydown', onPickerKey);
         $('erx-ph-modal-cancel').addEventListener('click', closePharmacyPicker);
         $('erx-ph-modal-send').addEventListener('click', sendFromPicker);
         $('erx-ph-modal').addEventListener('click', function (e) {
@@ -965,5 +1067,11 @@
         loadRequests();
         startMfaCountdown();
         updateMissing();
+        if (!$('pharmacyOrgId').value) {
+            offerChartPharmacy(FORM_PHARMACY, choosePharmacy);
+        }
+        checkOpenChart();
+        window.addEventListener('focus', checkOpenChart);
+        window.setInterval(checkOpenChart, 3000);
     });
 })();

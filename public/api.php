@@ -32,6 +32,7 @@ use LogiCoy\ERx\Prescription\PatientNotReadyException;
 use LogiCoy\ERx\Prescription\PatientReadiness;
 use LogiCoy\ERx\Prescription\PatientSync;
 use LogiCoy\ERx\Prescription\PharmacyRequestMapper;
+use LogiCoy\ERx\Prescription\PharmacySearchInput;
 use LogiCoy\ERx\Prescription\PrescribingService;
 use LogiCoy\ERx\Prescription\PrescriptionTracker;
 use LogiCoy\ERx\Prescription\PrescriptionWriter;
@@ -290,13 +291,19 @@ try {
     }
 
     if ($action === 'pharmacy-search') {
-        $respond(200, [
-            'pharmacies' => $service->searchPharmacies($credential, [
-                'organizationName' => $_REQUEST['name'] ?? null,
-                'city' => $_REQUEST['city'] ?? null,
-                'postalCode' => $_REQUEST['zip'] ?? null,
-            ]),
-        ]);
+        // name, city, state and zip, each held to its shape before it is
+        // sent on; a search that does not fit is refused here.
+        $search = PharmacySearchInput::parse($_REQUEST);
+        if ($search['problems'] !== []) {
+            // Field names only; what was typed stays out of the log.
+            (new SystemLogger())->debug('LogiCoy pharmacy search refused', [
+                'user' => $userId,
+                'fields' => $search['problems'],
+            ]);
+            $respond(400, ['error' => PharmacySearchInput::message($search['problems'])]);
+        }
+
+        $respond(200, ['pharmacies' => $service->searchPharmacies($credential, $search['filters'])]);
     }
 
     // The top bar badge: how many requests wait on the signed-in prescriber.

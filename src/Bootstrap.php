@@ -45,6 +45,25 @@ class Bootstrap
     public const ACL_SECTION = 'patients';
     public const ACL_SUBSECTION = 'rx';
 
+    /**
+     * The name of the OpenEMR tab the prescribing screen opens in. One tab:
+     * opening it for another patient reuses it rather than adding a second.
+     */
+    public const PRESCRIBING_TAB = 'lcerx';
+
+    /**
+     * The click handler on "Open prescribing". navigateTab() adds the tab or
+     * reuses it, and activateTabByName() brings it to the front (both in
+     * interface/main/tabs/js/tabs_view_model.js, 7.0.0 onwards). A constant
+     * string: nothing from a request or the chart goes into it, and the
+     * address comes from the link's own href.
+     */
+    private const OPEN_IN_TAB_JS = 'top.restoreSession();'
+        . "if (typeof top.navigateTab === 'function' && typeof top.activateTabByName === 'function') {"
+        . "top.navigateTab(this.href, '" . self::PRESCRIBING_TAB . "', function () {"
+        . "top.activateTabByName('" . self::PRESCRIBING_TAB . "', true); });"
+        . 'return false; }';
+
     private EventDispatcherInterface $eventDispatcher;
     private GlobalConfig $globalConfig;
     private SystemLogger $logger;
@@ -237,8 +256,12 @@ class Bootstrap
                 . text(xl('pharmacy request(s) awaiting a response'))
                 . '</p>';
         }
+        // Opened in a tab of its own, so the chart stays open beside it.
+        // Where OpenEMR's tab functions are not there (the page was opened
+        // outside main.php, or a version without them), the link is followed
+        // in place, as it was before 1.0.12.
         echo '<a class="btn btn-primary btn-sm" href="' . attr($launchUrl) . '" '
-            . 'onclick="top.restoreSession()">'
+            . 'onclick="' . attr(self::OPEN_IN_TAB_JS) . '">'
             . text(xl('Open prescribing'))
             . '</a>';
         echo '</div></div></section>';

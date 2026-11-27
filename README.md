@@ -4,7 +4,7 @@ An OpenEMR custom module that connects a practice's OpenEMR installation to the
 LogiCoy eRx network.
 
 **Module Manager name:** LogiCoy eRx API  
-**Package version:** 1.0.11 (`version.php`)  
+**Package version:** 1.0.12 (`version.php`)  
 **Install directory name:** `oe-module-logicoy-erx`  
 **Namespace:** `LogiCoy\ERx`  
 **Author:** LogiCoy

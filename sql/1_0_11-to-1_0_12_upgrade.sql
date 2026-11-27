@@ -1,0 +1,9 @@
+--
+--  1.0.12 changes nothing in the database.
+--
+--  The file is here so that Manage Modules offers Upgrade SQL to an install
+--  on 1.0.11 and then shows 1.0.12: OpenEMR records the module version only
+--  when it has run an upgrade file.
+--
+--  license  https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
+--

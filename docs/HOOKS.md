@@ -107,9 +107,12 @@ module to them:
 - A file runs when its starting version (the `A` in `A-to-B`) is not below the
   installed version. Files an install has already had run again, so every
   schema statement is guarded.
-- After the run core records the version from `version.php`. A file that starts
-  at or above that version would keep the button showing for ever, so the
-  newest file is always `<previous>-to-<version.php>`.
+- After the run core records the version from `version.php`, and at no other
+  time. A file that starts at or above that version would keep the button
+  showing for ever, and a release with no file would leave Manage Modules
+  showing the previous version. So every release ships a file named
+  `<previous>-to-<version.php>`, holding only a comment when the schema has not
+  changed (`sql/1_0_11-to-1_0_12_upgrade.sql` is one).
 - Core does not report a statement that failed. `ModuleManagerListener::upgrade_sql()`
   runs after it and confirms the schema by running `install.sql`, with errors
   returned as the action's status.

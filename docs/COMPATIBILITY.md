@@ -4,7 +4,7 @@
 |---|---|---|
 | 1.0.0 – 1.0.5 | 7.0.0 – 7.0.3 | Developed and tested against 7.0.3. |
 | 1.0.6 | 7.0.0 – 8.2.0 | Verified against 8.2.0. Support for 7.x is by fallback and has not been re-verified since the session change below. |
-| 1.0.7 – 1.0.11 | 7.0.0 – 8.3.0 | Verified against 8.3.0. The top bar button (1.0.10) needs `OpenEMR\Events\Main\Tabs\RenderEvent` and is skipped without it. |
+| 1.0.7 – 1.0.12 | 7.0.0 – 8.3.0 | Verified against 8.3.0. The top bar button (1.0.10) needs `OpenEMR\Events\Main\Tabs\RenderEvent` and is skipped without it. |
 
 ## Minimum version: 7.0.0
 
@@ -29,6 +29,8 @@ These were checked against the installed source rather than assumed:
 | `OpenEMR\Events\Main\Tabs\RenderEvent::EVENT_BODY_RENDER_NAV` (top bar button) | present; skipped where the class is absent |
 | `GlobalsService::appendToSection($section, $key, GlobalSetting)` | takes a `GlobalSetting` object, not a tuple |
 | `EventAuditLogger::getInstance()` | present (**not** `instance()`) |
+| `navigateTab()` / `activateTabByName()` in `interface/main/tabs/js/tabs_view_model.js` (prescribing tab, 1.0.12) | present in 7.0.0, 7.0.3 and 8.4.1; the link is followed in place where they are absent |
+| `app_view_model.application_data.patient().pid()` (the chart open in OpenEMR, for the *Check the patient* warning) | present in 7.0.0, 7.0.3 and 8.4.1; no warning where it is absent |
 | `SQLUpgradeService::setRenderOutputToScreen()` / `setThrowExceptionOnError()` | present |
 | `PrescriptionService::insert()` required fields | `drug`, `patient_id` only |
 | FHIR version | R4 (4.0.1) |
