@@ -95,12 +95,24 @@ migrations under `sql/upgrade/`.
 `^(\d+)_(\d+)_(\d+)-to-\d+_\d+_\d+_upgrade\.sql$`.
 
 **Workaround:** the install file is named `sql/install.sql` so core's Install
-button works as `INSTALL.md` describes. Numbered migrations stay in
-`sql/upgrade/` per the project layout, which means **core's Upgrade button will
-never fire for this module** — `ModuleManagerListener::upgrade_sql()` globs and
-runs `sql/upgrade/*.sql` itself instead. If a future release wants core to drive
-upgrades, the migrations have to move flat into `sql/` and match that regex
-exactly.
+button works as `INSTALL.md` describes. Up to 1.0.10 the numbered migrations
+stayed in `sql/upgrade/` per the project layout, so core never offered **Upgrade
+SQL** for this module, the new tables only arrived on Disable then Enable, and
+Manage Modules went on showing the old version. From 1.0.11 they sit flat in
+`sql/` and match that regex, so core drives the upgrade.
+
+Three rules of core's follow from that, and `tests/SqlLayoutTest.php` holds the
+module to them:
+
+- A file runs when its starting version (the `A` in `A-to-B`) is not below the
+  installed version. Files an install has already had run again, so every
+  schema statement is guarded.
+- After the run core records the version from `version.php`. A file that starts
+  at or above that version would keep the button showing for ever, so the
+  newest file is always `<previous>-to-<version.php>`.
+- Core does not report a statement that failed. `ModuleManagerListener::upgrade_sql()`
+  runs after it and confirms the schema by running `install.sql`, with errors
+  returned as the action's status.
 
 ## 8. The user-save events fire after the write, and carry no user id on create
 

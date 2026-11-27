@@ -4,7 +4,7 @@ An OpenEMR custom module that connects a practice's OpenEMR installation to the
 LogiCoy eRx network.
 
 **Module Manager name:** LogiCoy eRx API  
-**Package version:** 1.0.10 (`version.php`)  
+**Package version:** 1.0.11 (`version.php`)  
 **Install directory name:** `oe-module-logicoy-erx`  
 **Namespace:** `LogiCoy\ERx`  
 **Author:** LogiCoy
@@ -61,8 +61,9 @@ sync.
 
 - `sql/install.sql` — initial schema, run by the **Install** button. Guarded
   with `#IfNotTable`, so repeating it is safe.
-- `sql/upgrade/*_upgrade.sql` — versioned migrations, applied by
-  `ModuleManagerListener` on upgrade.
+- `sql/*_upgrade.sql` — versioned migrations, run by the **Upgrade SQL**
+  button in Manage Modules. They sit directly in `sql/` because that is the
+  only place OpenEMR looks for them.
 
 ## What this module does
 
@@ -142,7 +143,8 @@ src/
                              per-prescriber eRx profile + user-screen fields
 public/                      launch entry point and prescription log
 sql/install.sql              install schema (name required by core)
-sql/upgrade/                 numbered migrations; never edit database.sql
+sql/*_upgrade.sql            numbered migrations, one per release that changes
+                             the schema (flat in sql/, where core finds them)
 scripts/load_credential.php  credential loader CLI
 scripts/background_service.php  OpenEMR background service entry point
 scripts/queue_worker.php     optional cron entry point

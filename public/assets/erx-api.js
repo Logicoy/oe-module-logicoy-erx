@@ -16,6 +16,24 @@
         });
     }
 
+    // OpenEMR keeps one session per window and each window puts its own
+    // session cookie back before a request. Without this, a second OpenEMR
+    // window, or a stale one left open, leaves these calls with its session
+    // and they fail as signed out. Absent when the screen is opened on its
+    // own, and unreachable from a cross-origin frame: both are fine.
+    function restoreSession() {
+        try {
+            if (window.top && typeof window.top.restoreSession === 'function') {
+                window.top.restoreSession();
+            } else if (window.opener && window.opener.top
+                && typeof window.opener.top.restoreSession === 'function') {
+                window.opener.top.restoreSession();
+            }
+        } catch (e) {
+            // No OpenEMR frame to ask.
+        }
+    }
+
     function call(action, params, method) {
         var body = new URLSearchParams(params || {});
         body.set('action', action);
@@ -30,6 +48,7 @@
         }
         var url = cfg.apiUrl + (opts.method === 'GET' ? '?' + body.toString() : '');
 
+        restoreSession();
         return fetch(url, opts).then(function (res) {
             return res.json().catch(function () { return {}; }).then(function (data) {
                 if (!res.ok) {

@@ -24,7 +24,12 @@ use LogiCoy\ERx\Identity\IdmeMfaService;
 use LogiCoy\ERx\Identity\IdmeMfaSessionStore;
 use LogiCoy\ERx\Identity\IdmeVerificationStore;
 use LogiCoy\ERx\Prescription\DraftMapper;
+use LogiCoy\ERx\Prescription\HeldDraftException;
+use LogiCoy\ERx\Prescription\HeldDraftService;
+use LogiCoy\ERx\Prescription\HeldDraftStore;
 use LogiCoy\ERx\Prescription\NotificationStore;
+use LogiCoy\ERx\Prescription\PatientNotReadyException;
+use LogiCoy\ERx\Prescription\PatientReadiness;
 use LogiCoy\ERx\Prescription\PatientSync;
 use LogiCoy\ERx\Prescription\PharmacyRequestMapper;
 use LogiCoy\ERx\Prescription\PrescribingService;
@@ -775,11 +780,33 @@ try {
     // ensure() is idempotent — a repeat call updates, never duplicates.
     $sync = new PatientSync($backend);
 
-    if ($action === 'patient-sync') {
-        $respond(200, ['erxPatientPKUuid' => $sync->ensure($pid, $facilityId, $credential)]);
+    try {
+        $erxPatientPKUuid = $sync->ensure($pid, $facilityId, $credential);
+    } catch (PatientNotReadyException $e) {
+        // OpenEMR does not hold what the eRx side needs for this patient: a
+        // phone or address, or the height and weight of a patient under 19.
+        // Nothing may be drafted or sent for them, and the answer says which
+        // values to record and where. Listing and removing drafts change
+        // nothing about the patient, so they go on with the eRx patient
+        // already mapped; with none mapped there are no drafts to list.
+        $erxPatientPKUuid = in_array($action, ['draft-list', 'draft-remove'], true)
+            ? $sync->findMapping($pid, $facilityId)
+            : null;
+        if ($erxPatientPKUuid === null && $action === 'draft-list') {
+            $respond(200, ['drafts' => []]);
+        }
+        if ($erxPatientPKUuid === null) {
+            $respond(422, [
+                'error' => PatientReadiness::message($e->getProblems()),
+                'code' => 'patient_not_ready',
+                'missing' => $e->getProblems(),
+            ]);
+        }
     }
 
-    $erxPatientPKUuid = $sync->ensure($pid, $facilityId, $credential);
+    if ($action === 'patient-sync') {
+        $respond(200, ['erxPatientPKUuid' => $erxPatientPKUuid]);
+    }
 
     // The chart's Prescriptions card reads OpenEMR's own prescriptions
     // table, so every medication this screen creates, changes, removes or
@@ -855,8 +882,43 @@ try {
         return DraftMapper::extract($response);
     };
 
+    // Drafts saved without a pharmacy. The backend refuses those, so they are
+    // held in this module's table and created at LogiCoy when a pharmacy is
+    // chosen, on send or on edit. Only the prescriber who saved one sees it.
+    $heldAvailable = HeldDraftStore::available();
+    $held = new HeldDraftService(new HeldDraftStore(), $backend);
+    $draftRequest = [
+        'erxPracticePKUuid' => (string)($credential['erx_practice_uuid'] ?? ''),
+        'erxPracticeServiceLocPKUuid' => (string)($credential['erx_location_uuid'] ?? ''),
+        'erxClinicianUserUuid' => $clinicianUuid,
+        'erxPatientPKUuid' => $erxPatientPKUuid,
+    ];
+    // The pharmacy picked on the screen for a held draft: '' when none was,
+    // refused when the value is not shaped like a directory id.
+    $pickedPharmacy = static function () use ($respond): string {
+        $raw = trim((string)($_POST['pharmacyOrgId'] ?? ''));
+        $clean = HeldDraftService::cleanPharmacyOrgId($raw);
+        if ($raw !== '' && $clean === '') {
+            $respond(400, ['error' => xl('The pharmacy chosen is not valid. Search for it again.')]);
+        }
+
+        return $clean;
+    };
+    $heldRefusal = static fn(HeldDraftException $e): array => $e->getReason() === HeldDraftException::BUSY
+        ? [409, ['error' => xl('This draft is already being saved with LogiCoy. Refresh the drafts list.')]]
+        : [404, ['error' => xl('Draft not found. Refresh the drafts list.')]];
+
     if ($action === 'draft-list') {
-        $respond(200, ['drafts' => $withPharmacyNames($listDrafts())]);
+        $heldDrafts = [];
+        if ($heldAvailable) {
+            try {
+                $heldDrafts = $held->listFor($pid, $facilityId, $userId);
+            } catch (Throwable $e) {
+                (new SystemLogger())->error('LogiCoy held drafts not read', ['error' => $e->getMessage()]);
+            }
+        }
+
+        $respond(200, ['drafts' => array_merge($heldDrafts, $withPharmacyNames($listDrafts()))]);
     }
 
     if ($action === 'draft-add') {
@@ -871,6 +933,25 @@ try {
         $errors = DraftMapper::validate($_POST, $mayDraftControlled);
         if ($errors !== []) {
             $respond(400, ['error' => xl('Prescription is incomplete'), 'errors' => $errors]);
+        }
+
+        // No pharmacy yet: held here, and created at LogiCoy once one is
+        // chosen. Nothing is written to the chart until then, because the
+        // chart row is keyed on the LogiCoy medication uuid.
+        if (trim((string)($_POST['pharmacyOrgId'] ?? '')) === '') {
+            if (!$heldAvailable) {
+                $respond(400, [
+                    'error' => xl('Select a pharmacy.') . ' '
+                        . xl('Saving a draft without one needs the module database upgrade, under Manage Modules.'),
+                ]);
+            }
+
+            $respond(200, [
+                'medicationUuid' => $held->hold($_POST, $pid, $facilityId, $userId),
+                'held' => true,
+                'chart' => 'off',
+                'warning' => '',
+            ]);
         }
 
         $response = $backend->post(BackendClient::ENDPOINT_DRAFT_ADD, [
@@ -915,6 +996,36 @@ try {
             $respond(400, ['error' => xl('Prescription is incomplete'), 'errors' => $errors]);
         }
 
+        // A held draft: saved as it is while it still has no pharmacy, and
+        // created at LogiCoy the moment one is picked.
+        if (HeldDraftService::isHeldId($medicationUuid)) {
+            $pharmacyOrgId = $pickedPharmacy();
+            if ($pharmacyOrgId === '') {
+                if (!$heldAvailable || !$held->change($medicationUuid, $pid, $facilityId, $userId, $_POST)) {
+                    $respond(404, ['error' => xl('Draft not found. Refresh the drafts list.')]);
+                }
+                $respond(200, ['medicationUuid' => $medicationUuid, 'held' => true, 'chart' => 'off', 'warning' => '']);
+            }
+
+            try {
+                $newUuid = $held->promote(
+                    $medicationUuid,
+                    $pid,
+                    $facilityId,
+                    $userId,
+                    $pharmacyOrgId,
+                    $draftRequest,
+                    $credential,
+                    $_POST
+                );
+            } catch (HeldDraftException $e) {
+                $respond(...$heldRefusal($e));
+            }
+            $rememberPharmacy($newUuid, $_POST);
+
+            $respond(200, ['medicationUuid' => $newUuid] + $chart('add', $newUuid, $formMedication($_POST)));
+        }
+
         $payload = [
             'transactionUuid' => PrescribingService::newTransactionId(),
             'erxPracticePKUuid' => $credential['erx_practice_uuid'] ?? '',
@@ -944,6 +1055,15 @@ try {
     }
 
     if ($action === 'draft-remove') {
+        // A held draft never reached LogiCoy, so there is nothing to remove
+        // there or on the chart.
+        if (HeldDraftService::isHeldId($medicationUuid)) {
+            if (!$heldAvailable || !$held->remove($medicationUuid, $pid, $facilityId, $userId)) {
+                $respond(404, ['error' => xl('Draft not found. Refresh the drafts list.')]);
+            }
+            $respond(200, ['removed' => $medicationUuid, 'chart' => 'off', 'warning' => '']);
+        }
+
         $backend->post(BackendClient::ENDPOINT_DRAFT_REMOVE, [
             'transactionUuid' => PrescribingService::newTransactionId(),
             'erxPracticePKUuid' => $credential['erx_practice_uuid'] ?? '',
@@ -962,15 +1082,45 @@ try {
         // refuse the send: the backend decides that when asked to send.
         $draft = null;
         $listFailure = null;
-        try {
-            foreach ($listDrafts() as $d) {
-                if ($d['medicationUuid'] === $medicationUuid) {
-                    $draft = $d;
-                    break;
-                }
+
+        // A draft held without a pharmacy is sent in two steps: it is created
+        // at LogiCoy with the pharmacy picked now, then sent like any other.
+        // The controlled-substance gate below runs first, on the held copy,
+        // so a refusal for want of MFA creates nothing. One that was already
+        // created (a retried send) carries on under the uuid it was given.
+        $heldDraft = null;
+        $heldPharmacy = '';
+        if (HeldDraftService::isHeldId($medicationUuid)) {
+            $heldDraft = $heldAvailable ? $held->find($medicationUuid, $pid, $facilityId, $userId) : null;
+            if ($heldDraft === null) {
+                $respond(404, ['error' => xl('Draft not found. Refresh the drafts list.')]);
             }
-        } catch (BackendException $e) {
-            $listFailure = $e;
+            if ($heldDraft['erxMedicationUuid'] !== '') {
+                $medicationUuid = $heldDraft['erxMedicationUuid'];
+                $heldDraft = null;
+            } else {
+                $heldPharmacy = $pickedPharmacy();
+                if ($heldPharmacy === '') {
+                    $respond(400, [
+                        'error' => xl('Choose a pharmacy to send this prescription to.'),
+                        'code' => 'pharmacy_required',
+                    ]);
+                }
+                $draft = $heldDraft;
+            }
+        }
+
+        if ($heldDraft === null) {
+            try {
+                foreach ($listDrafts() as $d) {
+                    if ($d['medicationUuid'] === $medicationUuid) {
+                        $draft = $d;
+                        break;
+                    }
+                }
+            } catch (BackendException $e) {
+                $listFailure = $e;
+            }
         }
 
         // A controlled substance needs an EPCS prescriber who is VERIFIED with
@@ -1011,6 +1161,34 @@ try {
                     'controlled' => $controlled,
                 ]);
             }
+        }
+
+        if ($heldDraft !== null) {
+            try {
+                $medicationUuid = $held->promote(
+                    $medicationUuid,
+                    $pid,
+                    $facilityId,
+                    $userId,
+                    $heldPharmacy,
+                    $draftRequest,
+                    $credential
+                );
+            } catch (HeldDraftException $e) {
+                $respond(...$heldRefusal($e));
+            }
+            $rememberPharmacy($medicationUuid, $_POST);
+            // It is a LogiCoy draft from here on, so it goes on the chart as
+            // any saved draft does, whether or not the send below succeeds.
+            $chart('add', $medicationUuid, [
+                'drugName' => $heldDraft['drugName'],
+                'ndcNumber' => $heldDraft['ndcNumber'],
+                'sig' => $heldDraft['sig'],
+                'quantity' => $heldDraft['quantity'],
+                'refills' => $heldDraft['refills'],
+                'effectiveDate' => $heldDraft['effectiveDate'],
+                'substitutionAllowed' => $heldDraft['substitutionAllowed'],
+            ]);
         }
 
         $response = $backend->post(BackendClient::ENDPOINT_RXNEW_SEND, [

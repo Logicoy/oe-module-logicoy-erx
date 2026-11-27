@@ -117,19 +117,21 @@ class ModuleManagerListener extends AbstractModuleActionListener
     }
 
     /**
+     * Runs after Manage Modules has applied the numbered upgrade files.
+     *
+     * Core finds those itself: it scans sql/ for N_N_N-to-N_N_N_upgrade.sql,
+     * runs each one whose starting version is not below the installed
+     * version, then records the version from version.php. It does not report
+     * a statement that failed, so the schema is confirmed here by running
+     * install.sql, which holds every table and column behind a guard. A
+     * failure comes back as the action's status.
+     *
      * @return mixed
      */
     private function upgrade_sql($modId, $currentActionStatus): mixed
     {
         try {
-            $upgradeDir = __DIR__ . DIRECTORY_SEPARATOR . 'sql' . DIRECTORY_SEPARATOR . 'upgrade';
-            if (is_dir($upgradeDir)) {
-                $files = glob($upgradeDir . DIRECTORY_SEPARATOR . '*.sql') ?: [];
-                sort($files);
-                foreach ($files as $file) {
-                    $this->runSqlFile($file);
-                }
-            }
+            $this->installTables();
         } catch (Throwable $e) {
             return 'LogiCoy eRx upgrade failed: ' . $e->getMessage();
         }

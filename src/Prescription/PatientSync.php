@@ -29,15 +29,32 @@ class PatientSync
     /**
      * Ensure the patient exists on the eRx side and return its uuid.
      *
+     * A patient the backend would refuse is refused here first, before any
+     * backend call, so the prescriber is told what to record in OpenEMR rather
+     * than shown the backend's validation error (PatientReadiness). A patient
+     * not yet on the eRx side needs a date of birth, a phone and an address as
+     * well as, under 19, a usable height and weight. One already there is held
+     * only to the height and weight rule: their registration was accepted, and
+     * what the backend makes of a later update is left to the backend.
+     *
      * @param array<string, mixed> $credential
+     * @throws PatientNotReadyException
      */
     public function ensure(int $pid, int $facilityId, array $credential): string
     {
         $existing = $this->findMapping($pid, $facilityId);
-        $patient = $this->loadPatient($pid);
+        $patient = self::loadPatient($pid);
 
         if ($patient === null) {
             throw new PrescriptionWriteException('Patient ' . $pid . ' was not found in OpenEMR');
+        }
+
+        $vitals = self::latestVitals($pid);
+        $problems = $existing === null
+            ? PatientReadiness::problems($patient, $vitals)
+            : PatientReadiness::vitalsProblems((string)($patient['DOB'] ?? ''), $vitals);
+        if ($problems !== []) {
+            throw new PatientNotReadyException($problems);
         }
 
         if ($existing !== null) {
@@ -46,7 +63,7 @@ class PatientSync
                 [
                     'transactionUuid' => PrescribingService::newTransactionId(),
                     'erxPracticePKUuid' => $credential['erx_practice_uuid'] ?? '',
-                    'patient' => $this->toErxPatient($patient, $pid) + ['erxPatientPKUuid' => $existing],
+                    'patient' => $this->toErxPatient($patient, $pid, $vitals) + ['erxPatientPKUuid' => $existing],
                 ],
                 $credential
             );
@@ -60,7 +77,7 @@ class PatientSync
             [
                 'transactionUuid' => PrescribingService::newTransactionId(),
                 'erxPracticePKUuid' => $credential['erx_practice_uuid'] ?? '',
-                'patientList' => [$this->toErxPatient($patient, $pid)],
+                'patientList' => [$this->toErxPatient($patient, $pid, $vitals)],
             ],
             $credential
         );
@@ -77,6 +94,15 @@ class PatientSync
 
     public function findMapping(int $pid, int $facilityId): ?string
     {
+        return self::mappedUuid($pid, $facilityId);
+    }
+
+    /**
+     * The eRx patient this OpenEMR patient is registered as at a facility, or
+     * null. Static so the prescribing screen can ask without a backend client.
+     */
+    public static function mappedUuid(int $pid, int $facilityId): ?string
+    {
         $uuid = QueryUtils::fetchSingleValue(
             'SELECT erx_patient_pk_uuid FROM ' . self::TABLE . ' WHERE pid = ? AND facility_id = ?',
             'erx_patient_pk_uuid',
@@ -87,9 +113,13 @@ class PatientSync
     }
 
     /**
+     * The patient_data columns the eRx patient is built from, or null when
+     * there is no such patient. Public so the prescribing screen can check the
+     * same row with PatientReadiness; a database read only.
+     *
      * @return array<string, mixed>|null
      */
-    private function loadPatient(int $pid): ?array
+    public static function loadPatient(int $pid): ?array
     {
         $rows = QueryUtils::fetchRecords(
             'SELECT pid, fname, mname, lname, DOB, sex, phone_cell, phone_home, email, '
@@ -102,9 +132,10 @@ class PatientSync
 
     /**
      * @param array<string, mixed> $p
+     * @param array<int, array<string, mixed>> $vitals the patient's form_vitals rows
      * @return array<string, mixed>
      */
-    private function toErxPatient(array $p, int $pid): array
+    private function toErxPatient(array $p, int $pid, array $vitals): array
     {
         $payload = [
             'firstName' => (string)($p['fname'] ?? '') ?: 'Unknown',
@@ -119,8 +150,7 @@ class PatientSync
             $payload['middleName'] = (string)$p['mname'];
         }
 
-        $phone = $this->digitsOnly((string)($p['phone_cell'] ?? ''))
-            ?: $this->digitsOnly((string)($p['phone_home'] ?? ''));
+        $phone = PatientReadiness::phone($p);
         if ($phone !== '') {
             $payload['phone'] = $phone;
         }
@@ -135,19 +165,20 @@ class PatientSync
                 'stateProvince' => (string)($p['state'] ?? ''),
                 // eRx wants the five digit form, not zip+4.
                 'postalCode' => explode('-', (string)($p['postal_code'] ?? ''))[0],
-                'country' => (string)($p['country_code'] ?? '') ?: 'US',
+                // Two uppercase letters; OpenEMR's own list says "USA".
+                // ensure() has refused a new patient whose country has no
+                // such code, so the fallback is for one already registered.
+                'country' => PatientReadiness::countryCode($p) ?: 'US',
             ];
         }
 
         // A patient under 19 carries their latest height/weight so the eRx side
         // can check weight-based pediatric dosing. The fields (weightInLb,
         // heightInFeet/heightInch and their observation dates) sit flat on the
-        // patient object per PatientAddModel. Nothing is added for an adult or
-        // when no vitals are on file.
-        $payload += PediatricObservation::build(
-            (string)($p['DOB'] ?? ''),
-            $this->loadLatestVitals($pid)
-        );
+        // patient object per PatientAddModel. Nothing is added for an adult;
+        // ensure() has already refused a pediatric patient with any of them
+        // missing or with a height under a foot.
+        $payload += PediatricObservation::build((string)($p['DOB'] ?? ''), $vitals);
 
         return $payload;
     }
@@ -155,11 +186,12 @@ class PatientSync
     /**
      * The patient's recent, non-deleted vitals (most recent first), narrowed to
      * the columns the observation needs. Joined through forms so a vitals form
-     * the user deleted is not resurfaced.
+     * the user deleted is not resurfaced. Public so the prescribing screen can
+     * say what is missing when it opens; a database read only.
      *
      * @return array<int, array<string, mixed>>
      */
-    private function loadLatestVitals(int $pid): array
+    public static function latestVitals(int $pid): array
     {
         return QueryUtils::fetchRecords(
             'SELECT fv.date, fv.height, fv.weight '
@@ -177,13 +209,6 @@ class PatientSync
             'f' => 'F',
             default => 'U',
         };
-    }
-
-    private function digitsOnly(string $value): string
-    {
-        $digits = preg_replace('/\D/', '', $value) ?? '';
-
-        return strlen($digits) > 10 ? substr($digits, -10) : $digits;
     }
 
     private function normalizeDate(string $date): string

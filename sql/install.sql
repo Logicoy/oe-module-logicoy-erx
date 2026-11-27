@@ -5,8 +5,9 @@
 --  screen looks for when deciding whether to offer the SQL Install button
 --  (InstallerController::makeButtonForSqlAction).
 --
---  Never edit this file after release. Every subsequent schema change gets a
---  numbered file in sql/upgrade/.
+--  Released sections are never edited. Every later schema change gets a
+--  numbered upgrade file beside this one, which is where Manage Modules looks
+--  for them, and is repeated at the end of this file behind a guard.
 --
 --  license  https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
 --
@@ -143,7 +144,7 @@ CREATE TABLE `logicoy_erx_provider_profile` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 #EndIf
 
--- Added in 1.0.7 (see sql/upgrade/1_0_6-to-1_0_7_upgrade.sql). Guarded, so an
+-- Added in 1.0.7 (see sql/1_0_6-to-1_0_7_upgrade.sql). Guarded, so an
 -- upgraded install that already ran the upgrade file is unaffected.
 
 #IfNotTable logicoy_erx_prescription
@@ -225,7 +226,7 @@ CREATE TABLE `logicoy_erx_notification` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 #EndIf
 
--- Added in 1.0.9 (see sql/upgrade/1_0_8-to-1_0_9_upgrade.sql). Guarded, so an
+-- Added in 1.0.9 (see sql/1_0_8-to-1_0_9_upgrade.sql). Guarded, so an
 -- upgraded install that already ran the upgrade file is unaffected.
 
 #IfNotTable logicoy_erx_idme_verification
@@ -254,7 +255,7 @@ CREATE TABLE `logicoy_erx_idme_verification` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 #EndIf
 
--- Added in 1.0.10 (see sql/upgrade/1_0_9-to-1_0_10_upgrade.sql). Guarded, so
+-- Added in 1.0.10 (see sql/1_0_9-to-1_0_10_upgrade.sql). Guarded, so
 -- an upgraded install that already ran the upgrade file is unaffected.
 
 #IfNotTable logicoy_erx_idme_mfa_session
@@ -293,7 +294,7 @@ CREATE TABLE `logicoy_erx_idme_mfa_session` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 #EndIf
 
--- Added in 1.0.11 (see sql/upgrade/1_0_10-to-1_0_11_upgrade.sql). Guarded, so
+-- Added in 1.0.11 (see sql/1_0_10-to-1_0_11_upgrade.sql). Guarded, so
 -- an upgraded install that already ran the upgrade file is unaffected.
 
 #IfNotTable logicoy_erx_rx_pharmacy
@@ -306,5 +307,42 @@ CREATE TABLE `logicoy_erx_rx_pharmacy` (
     `created_at`           DATETIME NULL DEFAULT NULL,
     `updated_at`           DATETIME NULL DEFAULT NULL,
     PRIMARY KEY (`erx_medication_uuid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+#EndIf
+
+-- Added in 1.0.11 (see sql/1_0_10-to-1_0_11_upgrade.sql). Guarded, so
+-- an upgraded install that already ran the upgrade file is unaffected.
+
+#IfNotTable logicoy_erx_held_draft
+CREATE TABLE `logicoy_erx_held_draft` (
+    `id`                   BIGINT NOT NULL AUTO_INCREMENT,
+    -- This module's own id for the draft ("held-" and 32 hex digits), so the
+    -- screen can never mistake it for a LogiCoy medication uuid.
+    `draft_uuid`           VARCHAR(64) NOT NULL,
+    `pid`                  BIGINT NOT NULL,
+    `facility_id`          INT NOT NULL DEFAULT 0,
+    `provider_user_id`     INT NOT NULL DEFAULT 0,
+    -- held | promoting | promoted
+    `status`               VARCHAR(16) NOT NULL DEFAULT 'held',
+    `ndc_number`           VARCHAR(20) NOT NULL DEFAULT '',
+    `drug_name`            VARCHAR(255) NOT NULL DEFAULT '',
+    `sig`                  VARCHAR(1000) NOT NULL DEFAULT '',
+    `quantity`             VARCHAR(32) NOT NULL DEFAULT '',
+    `days_supply`          INT NOT NULL DEFAULT 0,
+    `refills`              INT NOT NULL DEFAULT 0,
+    `effective_date`       DATE NULL DEFAULT NULL,
+    `notes`                VARCHAR(255) NOT NULL DEFAULT '',
+    `substitution_allowed` TINYINT(1) NOT NULL DEFAULT 0,
+    `rx_drug_type`         VARCHAR(8) NOT NULL DEFAULT '1',
+    -- Set once the draft exists at LogiCoy. A replayed send or save finds it
+    -- here and never creates a second draft.
+    `erx_medication_uuid`  VARCHAR(64) NULL DEFAULT NULL,
+    `claim_token`          VARCHAR(32) NULL DEFAULT NULL,
+    `claimed_at`           DATETIME NULL DEFAULT NULL,
+    `created_at`           DATETIME NULL DEFAULT NULL,
+    `updated_at`           DATETIME NULL DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uniq_draft` (`draft_uuid`),
+    KEY `idx_patient` (`pid`, `facility_id`, `provider_user_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 #EndIf

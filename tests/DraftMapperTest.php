@@ -118,6 +118,15 @@ class DraftMapperTest extends TestCase
      * Only the passing paths of validate() can run here: an error message
      * goes through xl(), which needs OpenEMR's database for translations.
      */
+    public function testValidateAcceptsANewDraftWithoutAPharmacy(): void
+    {
+        $form = $this->completeForm();
+        unset($form['pharmacyOrgId']);
+
+        // Held by HeldDraftService until a pharmacy is chosen at send.
+        $this->assertSame([], DraftMapper::validate($form));
+    }
+
     public function testValidateForUpdateAcceptsADraftWithoutAPharmacy(): void
     {
         $form = $this->completeForm() + ['medicationUuid' => 'med-uuid-1'];

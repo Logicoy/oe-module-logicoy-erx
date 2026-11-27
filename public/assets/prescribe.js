@@ -228,11 +228,15 @@
     /* ── pharmacy search ─────────────────────────────────── */
 
     function searchPharmacies() {
-        var box = $('ph-results');
+        searchPharmaciesInto($('ph-name'), $('ph-zip'), $('ph-results'), choosePharmacy);
+    }
+
+    // Shared by the form's pharmacy step and the send-time picker.
+    function searchPharmaciesInto(nameEl, zipEl, box, onPick) {
         box.hidden = false;
         box.innerHTML = '<div class="erx-spinner">Searching...</div>';
 
-        call('pharmacy-search', { name: $('ph-name').value.trim(), zip: $('ph-zip').value.trim() })
+        call('pharmacy-search', { name: nameEl.value.trim(), zip: zipEl.value.trim() })
             .then(function (data) {
                 var list = data.pharmacies || [];
                 if (!list.length) {
@@ -248,8 +252,10 @@
                 }).join('');
 
                 Array.prototype.forEach.call(box.querySelectorAll('.erx-result'), function (el) {
-                    el.addEventListener('click', function () {
-                        choosePharmacy(list[parseInt(el.dataset.i, 10)]);
+                    var pick = function () { onPick(list[parseInt(el.dataset.i, 10)]); };
+                    el.addEventListener('click', pick);
+                    el.addEventListener('keydown', function (e) {
+                        if (e.key === 'Enter') { e.preventDefault(); pick(); }
                     });
                 });
             })
@@ -292,8 +298,9 @@
         $('pharmacyName').value = '';
         $('ph-chosen').hidden = true;
         $('ph-search').hidden = false;
-        // While editing, an empty pick means "keep the draft's own pharmacy".
-        $('ph-keep').hidden = !isEditing();
+        // While editing, an empty pick means "keep the draft's own pharmacy",
+        // or for a held draft, "still none".
+        showKeepNote(isEditing());
         $('ph-name').focus();
         updateSaveState();
     }
@@ -322,7 +329,6 @@
         if ($('quantity').value.trim() === '') { missing.push(['quantity', 'quantity', $('quantity')]); }
         if (!(parseInt($('daysSupply').value, 10) > 0)) { missing.push(['daysSupply', 'days supply', $('daysSupply')]); }
         if (parseInt($('refills').value || '0', 10) < 0) { missing.push(['refills', 'refills', $('refills')]); }
-        if (!isEditing() && !$('pharmacyOrgId').value) { missing.push(['pharmacy', 'pharmacy', null]); }
         return missing;
     }
 
@@ -349,9 +355,12 @@
         ['drug', 'sig', 'quantity', 'daysSupply', 'refills', 'pharmacy'].forEach(function (key) {
             if (!missing.some(function (m) { return m[0] === key; })) { markInvalid(key, false); }
         });
+        // No pharmacy picked on a new draft, or on one that never had one: it
+        // is saved all the same, and asked for at send.
+        var withoutPharmacy = !$('pharmacyOrgId').value && (!isEditing() || editingHeld);
         out.textContent = missing.length
             ? out.dataset.prefix + ': ' + missing.map(function (m) { return m[1]; }).join(', ')
-            : out.dataset.ready;
+            : (withoutPharmacy ? out.dataset.readyHeld : out.dataset.ready);
         out.classList.toggle('text-success', missing.length === 0);
         out.classList.toggle('text-muted', missing.length > 0);
     }
@@ -402,11 +411,12 @@
             ].join(' · ');
             return '<div class="erx-draft' + (d.medicationUuid === editingUuid ? ' erx-draft-editing' : '')
                 + '" data-uuid="' + esc(d.medicationUuid) + '" data-drug="' + esc(d.drugName)
-                + '" data-pharmacy="' + esc(d.pharmacyName || '') + '">'
+                + '" data-pharmacy="' + esc(d.pharmacyName || '') + '"' + (d.held ? ' data-held="1"' : '') + '>'
                 + '<div class="d-flex justify-content-between"><div class="drug">' + esc(d.drugName) + '</div>'
-                + '<span class="badge badge-light border">' + esc(d.status) + '</span></div>'
+                + '<div>' + (d.held ? '<span class="badge badge-warning mr-1">No pharmacy yet</span>' : '')
+                + '<span class="badge badge-light border">' + esc(d.status) + '</span></div></div>'
                 + '<div>' + esc(d.sig) + '</div>'
-                + '<div class="meta">' + esc(meta) + '</div>'
+                + '<div class="meta">' + esc(meta) + (d.pharmacyName ? ' · ' + esc(d.pharmacyName) : '') + '</div>'
                 + '<div class="actions">'
                 + '<button class="btn btn-sm btn-primary" data-do="rx-send">Send</button>'
                 + '<button class="btn btn-sm btn-outline-secondary" data-do="draft-edit">Edit</button>'
@@ -453,18 +463,29 @@
         $('drug-results').hidden = true;
 
         // The draft's pharmacy is not in the listing, so it is not shown;
-        // leaving the pick empty keeps it, and choosing one replaces it.
+        // leaving the pick empty keeps it, and choosing one replaces it. A
+        // held draft has none: leaving it empty keeps it held.
+        editingHeld = d.held === true;
         $('pharmacyOrgId').value = '';
         $('pharmacyName').value = '';
         $('ph-chosen').hidden = true;
         $('ph-search').hidden = false;
-        $('ph-keep').hidden = false;
+        showKeepNote(true);
 
         setEditMode(true);
         $('erx-alert').hidden = true;
         renderDrafts(currentDrafts);
         updateSaveState();
         $('rx-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    // Whether the draft being edited is one held without a pharmacy.
+    var editingHeld = false;
+
+    function showKeepNote(on) {
+        var note = $('ph-keep');
+        note.textContent = editingHeld ? note.dataset.none : note.dataset.keep;
+        note.hidden = !on;
     }
 
     function setEditMode(on) {
@@ -479,6 +500,7 @@
 
     function cancelEdit() {
         $('medicationUuid').value = '';
+        editingHeld = false;
         $('rx-form').reset();
         clearDrug();
         $('ph-keep').hidden = true;
@@ -510,6 +532,16 @@
             return;
         }
 
+        // Saved without a pharmacy: the picker asks for one, and its Send
+        // button is the confirmation.
+        if (action === 'rx-send' && card.dataset.held === '1') {
+            openPharmacyPicker(card, function (p) {
+                card.dataset.pharmacy = p.name || '';
+                runDraftAction(card, action, uuid, { pharmacyOrgId: p.organizationId, pharmacyName: p.name || '' });
+            });
+            return;
+        }
+
         var prompts = {
             'rx-send': {
                 title: 'Send prescription',
@@ -534,13 +566,17 @@
         return card.dataset.pharmacy || 'the pharmacy';
     }
 
-    function runDraftAction(card, action, uuid) {
+    // extra: the pharmacy picked at send time for a draft held without one.
+    function runDraftAction(card, action, uuid, extra) {
         var buttons = function (disabled) {
             Array.prototype.forEach.call(card.querySelectorAll('button'), function (b) { b.disabled = disabled; });
         };
         buttons(true);
 
-        call(action, { medicationUuid: uuid, drugName: card.dataset.drug || '' }).then(function (data) {
+        var params = { medicationUuid: uuid, drugName: card.dataset.drug || '' };
+        Object.keys(extra || {}).forEach(function (k) { params[k] = extra[k]; });
+
+        call(action, params).then(function (data) {
             // Sent, but not written to the chart: say so rather than
             // reporting plain success and leaving the Prescriptions card
             // to contradict it.
@@ -556,11 +592,83 @@
             // A controlled substance refused only for want of MFA: ask for
             // the code here and send again once ID.me accepts it.
             if (action === 'rx-send' && (err.reason === 'mfa_required' || err.reason === 'mfa_expired')) {
-                askForMfa(function () { runDraftAction(card, action, uuid); });
+                askForMfa(function () { runDraftAction(card, action, uuid, extra); });
                 return;
             }
             toast(err.message, 'danger');
+            // A held draft may have been created at LogiCoy before the send
+            // was refused; the list then shows it as an ordinary draft.
+            if (extra) { loadDrafts(); }
         });
+    }
+
+    /* ── Send-time pharmacy picker ────────────────────────── */
+
+    var picker = { pharmacy: null, onSend: null };
+
+    function openPharmacyPicker(card, onSend) {
+        picker.onSend = onSend;
+        $('erx-ph-modal-drug').textContent = card.dataset.drug || '';
+        $('erx-ph-modal-results').hidden = true;
+        $('erx-ph-modal-name').value = '';
+        $('erx-ph-modal-zip').value = '';
+        // The pharmacy last chosen on this screen is offered first.
+        setPickerPharmacy(lastPharmacy);
+        $('erx-ph-modal').hidden = false;
+        (picker.pharmacy ? $('erx-ph-modal-send') : $('erx-ph-modal-name')).focus();
+    }
+
+    function setPickerPharmacy(p) {
+        var send = $('erx-ph-modal-send');
+        var chosen = $('erx-ph-modal-chosen');
+        if (p && !p.organizationId) {
+            toast('This pharmacy has no directory ID and cannot receive prescriptions.', 'danger');
+            return;
+        }
+        picker.pharmacy = p || null;
+        $('erx-ph-modal-search').hidden = !!p;
+        chosen.hidden = !p;
+        send.disabled = !p;
+        send.textContent = p ? send.dataset.labelTo + ' ' + (p.name || '') : send.dataset.label;
+        if (!p) { return; }
+
+        $('erx-ph-modal-results').hidden = true;
+        chosen.innerHTML = '<button type="button" class="btn btn-sm btn-link clear">Change</button>'
+            + '<div><strong>' + esc(p.name) + '</strong>'
+            + (p.isMailOrder ? ' <span class="badge badge-info">Mail order</span>' : '') + '</div>'
+            + '<div class="meta small">'
+            + esc([p.address, p.city, p.state, p.postalCode].filter(Boolean).join(', ')) + '</div>';
+        chosen.querySelector('.clear').addEventListener('click', function () {
+            setPickerPharmacy(null);
+            $('erx-ph-modal-name').focus();
+        });
+        send.focus();
+    }
+
+    function closePharmacyPicker() {
+        $('erx-ph-modal').hidden = true;
+        picker.onSend = null;
+    }
+
+    function sendFromPicker() {
+        var p = picker.pharmacy;
+        var onSend = picker.onSend;
+        if (!p || !onSend) { return; }
+        lastPharmacy = p;
+        closePharmacyPicker();
+        onSend(p);
+    }
+
+    function searchInPicker() {
+        searchPharmaciesInto($('erx-ph-modal-name'), $('erx-ph-modal-zip'), $('erx-ph-modal-results'),
+            setPickerPharmacy);
+    }
+
+    function onPickerKey(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            searchInPicker();
+        }
     }
 
     /* ── Send-time MFA dialog ─────────────────────────────── */
@@ -802,7 +910,10 @@
             if (data && data.warning) {
                 toast(data.warning, 'warning');
             } else {
-                toast(editing ? 'Draft updated.' : 'Draft saved.', 'success');
+                toast(data && data.held
+                    ? (editing ? 'Draft updated. It still has no pharmacy.'
+                        : 'Draft saved without a pharmacy. Choose one when you send it.')
+                    : (editing ? 'Draft updated.' : 'Draft saved.'), 'success');
             }
             cancelEdit();
             loadDrafts();
@@ -836,6 +947,17 @@
         if ($('erx-mfa-cancel')) {
             $('erx-mfa-cancel').addEventListener('click', closeMfa);
         }
+        $('erx-ph-modal-go').addEventListener('click', searchInPicker);
+        $('erx-ph-modal-name').addEventListener('keydown', onPickerKey);
+        $('erx-ph-modal-zip').addEventListener('keydown', onPickerKey);
+        $('erx-ph-modal-cancel').addEventListener('click', closePharmacyPicker);
+        $('erx-ph-modal-send').addEventListener('click', sendFromPicker);
+        $('erx-ph-modal').addEventListener('click', function (e) {
+            if (e.target === $('erx-ph-modal')) { closePharmacyPicker(); }
+        });
+        $('erx-ph-modal').addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') { e.preventDefault(); closePharmacyPicker(); }
+        });
         $('sent').addEventListener('click', onSentAction);
         $('btn-refresh-sent').addEventListener('click', function (e) { e.preventDefault(); loadSent(); });
         loadDrafts();

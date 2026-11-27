@@ -23,6 +23,8 @@ use LogiCoy\ERx\Identity\IdmeMfaService;
 use LogiCoy\ERx\Identity\IdmeMfaSessionStore;
 use LogiCoy\ERx\Identity\IdmeVerificationService;
 use LogiCoy\ERx\Identity\IdmeVerificationStore;
+use LogiCoy\ERx\Prescription\PatientReadiness;
+use LogiCoy\ERx\Prescription\PatientSync;
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Common\Csrf\CsrfUtils;
 use OpenEMR\Common\Database\QueryUtils;
@@ -94,6 +96,16 @@ $csrf = CsrfUtils::collectCsrfToken(SessionWrapperFactory::getInstance()->getAct
 // registration; without them the form is shown but cannot be submitted, and
 // the warning above it says why.
 $canPrescribe = $credential !== null && CredentialStore::clinicianUuid($credential) !== '';
+
+// What OpenEMR still has to hold before this patient can be prescribed for:
+// a phone and an address before they are first sent to the eRx side, and for
+// a patient under 19 a usable height and weight with the date of each. Said
+// here, from OpenEMR's own records and by the rule PatientSync::ensure()
+// applies, so the prescriber does not find out from a refused save.
+$vitalsRows = PatientSync::latestVitals($pid);
+$patientProblems = PatientSync::mappedUuid($pid, $facilityId) === null
+    ? PatientReadiness::problems(PatientSync::loadPatient($pid) ?? [], $vitalsRows)
+    : PatientReadiness::vitalsProblems($dob, $vitalsRows);
 ?>
 <!DOCTYPE html>
 <html>
@@ -258,6 +270,15 @@ $canPrescribe = $credential !== null && CredentialStore::clinicianUuid($credenti
         <?php endif; ?>
     <?php endif; ?>
 
+    <?php if ($patientProblems !== []) : ?>
+        <div class="alert alert-warning" id="erx-patient-not-ready">
+            <strong><?php echo xlt('This patient needs more recorded in OpenEMR before you can prescribe for them.'); ?></strong>
+            <?php foreach (PatientReadiness::lines($patientProblems) as $line) : ?>
+                <div class="small mt-1"><?php echo text($line); ?></div>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+
     <div id="erx-alert" class="alert" hidden></div>
     <div id="erx-toasts" class="erx-toasts" aria-live="polite"></div>
 
@@ -353,12 +374,14 @@ $canPrescribe = $credential !== null && CredentialStore::clinicianUuid($credenti
                         <section class="erx-step" id="step-pharmacy">
                             <h6 class="erx-step-title">
                                 <span class="erx-step-num">3</span><?php echo xlt('Pharmacy'); ?>
-                                <span class="req">*</span>
+                                <span class="small text-muted font-weight-normal ml-1">
+                                    <?php echo xlt('(optional until you send)'); ?>
+                                </span>
                             </h6>
                             <div id="ph-chosen" class="erx-chosen" hidden></div>
-                            <div id="ph-keep" class="erx-keep small" hidden>
-                                <?php echo xlt('This draft keeps the pharmacy it was saved with. Search below only to change it.'); ?>
-                            </div>
+                            <div id="ph-keep" class="erx-keep small" hidden
+                                 data-keep="<?php echo xla('This draft keeps the pharmacy it was saved with. Search below only to change it.'); ?>"
+                                 data-none="<?php echo xla('This draft has no pharmacy yet. Choose one now, or when you send it.'); ?>"></div>
                             <div id="ph-search">
                                 <div class="form-row">
                                     <div class="col-sm-7 mb-2">
@@ -379,8 +402,8 @@ $canPrescribe = $credential !== null && CredentialStore::clinicianUuid($credenti
                                 </div>
                                 <div id="ph-results" class="erx-results" hidden></div>
                             </div>
-                            <div class="invalid-feedback" data-for="pharmacy">
-                                <?php echo xlt('Choose a pharmacy. A draft cannot be saved without one.'); ?>
+                            <div class="small text-muted" id="ph-hint">
+                                <?php echo xlt('A draft can be saved without a pharmacy. You are asked for one when you send it.'); ?>
                             </div>
                         </section>
 
@@ -398,12 +421,13 @@ $canPrescribe = $credential !== null && CredentialStore::clinicianUuid($credenti
                             <button type="submit" class="btn btn-primary" id="btn-save"
                                     data-label-new="<?php echo xla('Save draft'); ?>"
                                     data-label-edit="<?php echo xla('Update draft'); ?>"
-                                <?php echo $canPrescribe ? '' : 'disabled'; ?>>
+                                <?php echo $canPrescribe && $patientProblems === [] ? '' : 'disabled'; ?>>
                                 <?php echo xlt('Save draft'); ?>
                             </button>
                             <span class="small text-muted" id="rx-missing"
                                   data-prefix="<?php echo xla('Still needed'); ?>"
                                   data-ready="<?php echo xla('Ready to save. It is sent from the drafts list.'); ?>"
+                                  data-ready-held="<?php echo xla('Ready to save without a pharmacy. You choose one when you send it.'); ?>"
                                   data-blocked="<?php echo xla('Saving is unavailable until the warning above is resolved.'); ?>"></span>
                         </div>
                     </form>
@@ -467,6 +491,54 @@ $canPrescribe = $credential !== null && CredentialStore::clinicianUuid($credenti
     </div>
 </div>
 
+<?php
+// Asked for at Send time, for a draft that was saved without a pharmacy. The
+// draft is created at LogiCoy with the pharmacy picked here, then sent.
+?>
+<div id="erx-ph-modal" class="erx-modal" hidden role="dialog" aria-modal="true"
+     aria-labelledby="erx-ph-modal-title">
+    <div class="erx-modal-dialog">
+        <div class="erx-modal-header">
+            <strong id="erx-ph-modal-title"><?php echo xlt('Choose a pharmacy'); ?></strong>
+        </div>
+        <p class="small text-muted mb-2">
+            <?php echo xlt('This draft was saved without a pharmacy. Choose where to send it:'); ?>
+            <strong id="erx-ph-modal-drug"></strong>
+        </p>
+        <div id="erx-ph-modal-chosen" class="erx-chosen" hidden></div>
+        <div id="erx-ph-modal-search">
+            <div class="form-row">
+                <div class="col-sm-7 mb-2">
+                    <label class="sr-only" for="erx-ph-modal-name"><?php echo xlt('Pharmacy name'); ?></label>
+                    <input type="text" class="form-control" id="erx-ph-modal-name"
+                           placeholder="<?php echo xla('Pharmacy name'); ?>">
+                </div>
+                <div class="col-7 col-sm-3 mb-2">
+                    <label class="sr-only" for="erx-ph-modal-zip"><?php echo xlt('ZIP'); ?></label>
+                    <input type="text" class="form-control" id="erx-ph-modal-zip" inputmode="numeric"
+                           placeholder="<?php echo xla('ZIP'); ?>">
+                </div>
+                <div class="col-5 col-sm-2 mb-2">
+                    <button type="button" class="btn btn-outline-primary btn-block" id="erx-ph-modal-go">
+                        <?php echo xlt('Search'); ?>
+                    </button>
+                </div>
+            </div>
+            <div id="erx-ph-modal-results" class="erx-results" hidden></div>
+        </div>
+        <div class="erx-modal-footer">
+            <button type="button" class="btn btn-sm btn-outline-secondary mr-2" id="erx-ph-modal-cancel">
+                <?php echo xlt('Cancel'); ?>
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" id="erx-ph-modal-send" disabled
+                    data-label="<?php echo xla('Send'); ?>"
+                    data-label-to="<?php echo xla('Send to'); ?>">
+                <?php echo xlt('Send'); ?>
+            </button>
+        </div>
+    </div>
+</div>
+
 <script>
     window.erxConfig = {
         apiUrl: 'api.php',
@@ -474,7 +546,7 @@ $canPrescribe = $credential !== null && CredentialStore::clinicianUuid($credenti
         pid: <?php echo js_escape((string)$pid); ?>,
         facilityId: <?php echo js_escape((string)$facilityId); ?>,
         hasCredential: <?php echo $credential === null ? 'false' : 'true'; ?>,
-        canPrescribe: <?php echo $canPrescribe ? 'true' : 'false'; ?>,
+        canPrescribe: <?php echo $canPrescribe && $patientProblems === [] ? 'true' : 'false'; ?>,
         // What happens when a scheduled drug is chosen. A draft may be saved
         // once the prescriber is EPCS and VERIFIED; sending it needs MFA too.
         controlled: {

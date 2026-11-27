@@ -159,4 +159,121 @@ class PediatricObservationTest extends TestCase
         $this->assertSame(4, $fields['heightInFeet']);
         $this->assertArrayNotHasKey('heightObservationDate', $fields);
     }
+
+    public function testAPlaceholderOrMalformedVitalsDateIsNotSentAsADate(): void
+    {
+        foreach (['0000-00-00 00:00:00', '2026-02-31', 'yesterday'] as $bad) {
+            $fields = PediatricObservation::build(
+                '2015-03-10',
+                [['date' => $bad, 'height' => '48', 'weight' => '52']],
+                $this->asOf()
+            );
+
+            $this->assertSame(52, $fields['weightInLb'], $bad);
+            $this->assertArrayNotHasKey('weightObservationDate', $fields, $bad);
+            $this->assertArrayNotHasKey('heightObservationDate', $fields, $bad);
+        }
+    }
+
+    public function testPediatricPatientWithEverythingOnFileIsMissingNothing(): void
+    {
+        $this->assertSame([], PediatricObservation::missing(
+            '2015-03-10',
+            [['date' => '2026-09-14 10:00:00', 'height' => '52', 'weight' => '72.4']],
+            $this->asOf()
+        ));
+    }
+
+    public function testPediatricPatientWithNoVitalsIsMissingAllFour(): void
+    {
+        $all = [
+            PediatricObservation::MISSING_HEIGHT,
+            PediatricObservation::MISSING_HEIGHT_DATE,
+            PediatricObservation::MISSING_WEIGHT,
+            PediatricObservation::MISSING_WEIGHT_DATE,
+        ];
+
+        $this->assertSame($all, PediatricObservation::missing('2015-03-10', [], $this->asOf()));
+        // A vitals form saved with both boxes empty is no reading at all.
+        $this->assertSame($all, PediatricObservation::missing(
+            '2015-03-10',
+            [['date' => '2026-09-14', 'height' => '0', 'weight' => '']],
+            $this->asOf()
+        ));
+    }
+
+    public function testOnlyTheMeasurementNotOnFileIsReportedMissing(): void
+    {
+        $this->assertSame(
+            [PediatricObservation::MISSING_HEIGHT, PediatricObservation::MISSING_HEIGHT_DATE],
+            PediatricObservation::missing(
+                '2015-03-10',
+                [['date' => '2026-09-14', 'height' => null, 'weight' => '53']],
+                $this->asOf()
+            )
+        );
+        $this->assertSame(
+            [PediatricObservation::MISSING_WEIGHT, PediatricObservation::MISSING_WEIGHT_DATE],
+            PediatricObservation::missing(
+                '2015-03-10',
+                [['date' => '2026-09-14', 'height' => '49', 'weight' => '0.00']],
+                $this->asOf()
+            )
+        );
+    }
+
+    public function testAReadingWithoutAUsableDateIsMissingOnlyItsDate(): void
+    {
+        $this->assertSame(
+            [PediatricObservation::MISSING_HEIGHT_DATE, PediatricObservation::MISSING_WEIGHT_DATE],
+            PediatricObservation::missing(
+                '2015-03-10',
+                [['date' => '0000-00-00 00:00:00', 'height' => '48', 'weight' => '52']],
+                $this->asOf()
+            )
+        );
+    }
+
+    public function testMeasurementsFromDifferentVisitsTogetherSatisfyTheRule(): void
+    {
+        $this->assertSame([], PediatricObservation::missing(
+            '2015-03-10',
+            [
+                ['date' => '2026-09-14', 'height' => '0', 'weight' => '53'],
+                ['date' => '2026-06-01', 'height' => '49', 'weight' => ''],
+            ],
+            $this->asOf()
+        ));
+    }
+
+    public function testAdultsAndUnknownBirthDatesAreNeverMissingAnything(): void
+    {
+        // Exactly 19 today, comfortably adult, no date of birth, placeholder.
+        foreach (['2007-10-27', '1990-01-01', '', '0000-00-00'] as $dob) {
+            $this->assertSame([], PediatricObservation::missing($dob, [], $this->asOf()), $dob);
+            $this->assertFalse(PediatricObservation::isPediatric($dob, $this->asOf()), $dob);
+        }
+    }
+
+    public function testTheDayBeforeTheNineteenthBirthdayIsStillRequired(): void
+    {
+        $this->assertTrue(PediatricObservation::isPediatric('2007-10-28', $this->asOf()));
+        $this->assertCount(4, PediatricObservation::missing('2007-10-28', [], $this->asOf()));
+    }
+
+    public function testTheMessageNamesExactlyWhatIsMissingAndWhereToRecordIt(): void
+    {
+        // xl() would otherwise look the string up in the translation tables.
+        $GLOBALS['temp_skip_translations'] = true;
+
+        $message = PediatricObservation::missingMessage([
+            PediatricObservation::MISSING_WEIGHT,
+            PediatricObservation::MISSING_WEIGHT_DATE,
+        ]);
+
+        $this->assertStringContainsString('under 19', $message);
+        $this->assertStringContainsString('Not recorded in OpenEMR: Weight, Weight Observation Date.', $message);
+        $this->assertStringNotContainsString('Height Observation Date', $message);
+        $this->assertStringContainsString('Vitals form', $message);
+    }
 }

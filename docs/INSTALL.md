@@ -85,6 +85,24 @@ being replaced live outside the container and are often somebody's working copy.
 Upgrading over an existing installation archives the old one to the current
 directory first and leaves the module's tables and credentials untouched.
 
+After the new files are in place, finish the upgrade in OpenEMR:
+
+1. Open **Modules → Manage Modules**. The LogiCoy eRx row still shows the old
+   version and now has an **Upgrade SQL** button.
+2. Click **Upgrade SQL**. It runs the module's upgrade files, which are safe to
+   repeat, and the row then shows the new version with the button gone.
+
+Module 1.0.11 adds a table (`logicoy_erx_held_draft`) for prescriptions saved
+before a pharmacy is chosen, and **Upgrade SQL** is what creates it. Until it
+exists, saving a draft with no pharmacy is refused with a message saying so;
+everything else works as before.
+
+Up to 1.0.10 the button never appeared for this module. If you are on a build
+of 1.0.11 from before its release and already used Disable, then Enable, to
+create the table, the button appears once more after you install the released
+1.0.11; clicking it changes nothing in the database and brings the version
+shown up to date.
+
 After an upgrade from a build older than 2026-10-19, prescriptions that were
 sent through the LogiCoy screen before it do not yet appear on the patient's
 **Prescriptions** card. The module puts them there once, by itself, the next
@@ -452,10 +470,15 @@ Each run does two things:
   until the worker has sent them.
 - **Collects pharmacy notifications** for that facility — renewal, change and
   new prescription requests (they appear in **Miscellaneous → LogiCoy eRx →
-  Inbox** and on the patient's card), cancel answers, fill events and delivery
-  confirmations. A new prescription request names the patient as the
-  pharmacy knows them; when they have no chart here, the inbox offers to add
-  them to OpenEMR or link an existing chart before the request is answered.
+  Inbox**, on the patient's card and as a counted button in OpenEMR's top
+  bar, for the prescriber they are addressed to), cancel answers, fill
+  events and delivery confirmations. Pharmacy
+  messages are per user: each prescriber sees the requests addressed to
+  their LogiCoy clinician identifier, and a request that names no prescriber
+  is shown to everyone at the facility. A new prescription request names the
+  patient as the pharmacy knows them; when they have no chart here, the
+  inbox offers to add them to OpenEMR or link an existing chart before the
+  request is answered.
 
 The practice credential for the facility must carry the client registration
 uuid LogiCoy issued; without it, notifications cannot be collected and the
@@ -503,6 +526,25 @@ secret immediately, so give LogiCoy the new one at the same time.
 | 500 | Some notifications could not be processed; redelivery is safe |
 | 503 | Webhook is on but no secret has been generated |
 
+## 6b. What a patient needs before prescribing
+
+The eRx network refuses a patient whose record is incomplete, so the
+prescribing screen checks OpenEMR first, lists what is missing and disables
+**Save draft** until it is there:
+
+| Needed | Where it is recorded in OpenEMR |
+|---|---|
+| Date of birth | Demographics, **Who** section (DOB) |
+| A 10-digit phone number | Demographics, **Contact** section (Mobile Phone or Home Phone) |
+| Address, City, State and Postal Code | Demographics, **Contact** section |
+| For a patient under 19: height and weight, each with its date | A **Vitals** form in an encounter. The form's date is used as the observation date. Height must be 1 ft (12 in) or more |
+
+A Country of `USA` or `United States` is sent as `US`; a blank country is
+treated as the United States.
+
+A draft can be saved without a pharmacy. It is kept in OpenEMR and shown under
+**Drafts** as *No pharmacy yet*; **Send** then asks for the pharmacy.
+
 ## 7. Verify
 
 1. Open a patient chart. A **LogiCoy eRx** card appears on Patient Summary with
@@ -514,8 +556,8 @@ secret immediately, so give LogiCoy the new one at the same time.
      (`patients` / `rx`)
 3. Open **Miscellaneous, LogiCoy eRx** and check the **Log** tab for queue activity.
 4. After the background sync has run, the **Inbox** tab there lists any pharmacy
-   requests waiting on a prescriber. Administrators also get a **Settings**
-   tab, the same screen Manage Modules opens.
+   requests waiting on the signed-in prescriber. Administrators also get a
+   **Settings** tab, the same screen Manage Modules opens.
 
 ## Uninstalling
 

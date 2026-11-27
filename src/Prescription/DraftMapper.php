@@ -69,7 +69,7 @@ class DraftMapper
      * @param bool $allowControlled the prescriber is EPCS and VERIFIED with ID.me,
      *     so a controlled substance may be drafted (MFA is checked on send)
      * @param bool $forUpdate an existing draft is being changed: it must be
-     *     named, and the pharmacy it already has may be kept
+     *     named
      * @return array<int, string>
      */
     public static function validate(array $form, bool $allowControlled = false, bool $forUpdate = false): array
@@ -103,11 +103,9 @@ class DraftMapper
         if ((int)($form['refills'] ?? 0) < 0) {
             $errors[] = xl('Refills cannot be negative');
         }
-        // A new draft needs a pharmacy; an update without one keeps the
-        // pharmacy the draft was saved with.
-        if (!$forUpdate && empty($form['pharmacyOrgId'])) {
-            $errors[] = xl('Select a pharmacy');
-        }
+        // No pharmacy is asked for here. A draft saved without one is held by
+        // HeldDraftService until one is chosen; an update without one keeps
+        // the pharmacy the draft has.
 
         // A controlled substance is accepted only from an EPCS prescriber whose
         // identity ID.me has verified; the MFA step is enforced when the draft

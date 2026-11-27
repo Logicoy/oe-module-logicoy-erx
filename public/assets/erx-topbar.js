@@ -38,6 +38,12 @@
         body.set('csrf_token', cfg.csrfToken || '');
         body.set('pid', '');
 
+        // This window's own session, not another OpenEMR window's (see
+        // restoreSession() in erx-api.js).
+        if (typeof window.restoreSession === 'function') {
+            window.restoreSession();
+        }
+
         return fetch(cfg.apiUrl, { method: 'POST', credentials: 'same-origin', body: body })
             .then(function (res) {
                 return res.ok ? res.json() : null;

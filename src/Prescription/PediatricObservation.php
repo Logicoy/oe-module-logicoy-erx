@@ -23,6 +23,11 @@
  * nothing on file is left out entirely, and when neither height nor weight is
  * on file nothing is returned at all.
  *
+ * NCPDP SCRIPT makes all four values mandatory under 19 (the note on
+ * /v1/patient/add): height, weight and the date each was measured. missing()
+ * names the ones OpenEMR does not hold, so PatientSync can refuse before the
+ * backend does and the prescriber is told what to record.
+ *
  * @package   OpenEMR Module: LogiCoy eRx
  * @license   https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
  */
@@ -42,6 +47,12 @@ class PediatricObservation
     public const FIELD_HEIGHT_FEET = 'heightInFeet';
     public const FIELD_HEIGHT_INCH = 'heightInch';
     public const FIELD_HEIGHT_DATE = 'heightObservationDate';
+
+    // What missing() reports, in the order the screen lists them.
+    public const MISSING_HEIGHT = 'height';
+    public const MISSING_HEIGHT_DATE = 'height_date';
+    public const MISSING_WEIGHT = 'weight';
+    public const MISSING_WEIGHT_DATE = 'weight_date';
 
     /**
      * The height/weight fields to merge into the eRx patient payload, or an
@@ -94,6 +105,66 @@ class PediatricObservation
     }
 
     /**
+     * Whether the measurements are mandatory: a known date of birth less than
+     * 19 years before $asOf.
+     */
+    public static function isPediatric(string $dob, ?DateTimeImmutable $asOf = null): bool
+    {
+        $age = self::ageInYears($dob, $asOf ?? new DateTimeImmutable('today'));
+
+        return $age !== null && $age < self::PEDIATRIC_MAX_AGE;
+    }
+
+    /**
+     * The mandatory values OpenEMR does not hold for a pediatric patient, as
+     * MISSING_* keys; empty for an adult, an unknown date of birth, or when all
+     * four are on file. A reading with no usable date counts as a missing date.
+     *
+     * @param array<int, array<string, mixed>> $vitalsRows as for build()
+     * @return array<int, string>
+     */
+    public static function missing(string $dob, array $vitalsRows, ?DateTimeImmutable $asOf = null): array
+    {
+        if (!self::isPediatric($dob, $asOf)) {
+            return [];
+        }
+
+        $fields = self::build($dob, $vitalsRows, $asOf);
+        $required = [
+            self::MISSING_HEIGHT => self::FIELD_HEIGHT_FEET,
+            self::MISSING_HEIGHT_DATE => self::FIELD_HEIGHT_DATE,
+            self::MISSING_WEIGHT => self::FIELD_WEIGHT_LB,
+            self::MISSING_WEIGHT_DATE => self::FIELD_WEIGHT_DATE,
+        ];
+
+        return array_keys(array_filter(
+            $required,
+            static fn(string $field): bool => !array_key_exists($field, $fields)
+        ));
+    }
+
+    /**
+     * What to tell the prescriber: which values are missing and where they are
+     * recorded. Names no patient, so it is safe on screen and in a log.
+     *
+     * @param array<int, string> $missing MISSING_* keys
+     */
+    public static function missingMessage(array $missing): string
+    {
+        $labels = [
+            self::MISSING_HEIGHT => xl('Height'),
+            self::MISSING_HEIGHT_DATE => xl('Height Observation Date'),
+            self::MISSING_WEIGHT => xl('Weight'),
+            self::MISSING_WEIGHT_DATE => xl('Weight Observation Date'),
+        ];
+        $named = array_values(array_intersect_key($labels, array_flip($missing)));
+
+        return xl('This patient is under 19, so an electronic prescription must carry their height and weight, each with the date it was measured.')
+            . ' ' . xl('Not recorded in OpenEMR') . ': ' . implode(', ', $named) . '. '
+            . xl('Record them in a Vitals form for this patient, then try again.');
+    }
+
+    /**
      * Whole years between birth and $asOf, or null when the date of birth is
      * missing or cannot be read (a placeholder 0000-.. row included).
      */
@@ -133,7 +204,7 @@ class PediatricObservation
                 continue;
             }
 
-            $date = substr(trim((string)($row['date'] ?? '')), 0, 10);
+            $date = self::observationDate((string)($row['date'] ?? ''));
             // A reading with no date still beats nothing; a dated one wins ties.
             if ($best === null || strcmp($date, $best['date']) > 0) {
                 $best = ['value' => $value, 'date' => $date];
@@ -141,5 +212,21 @@ class PediatricObservation
         }
 
         return $best;
+    }
+
+    /**
+     * The calendar date of a vitals row (yyyy-MM-dd), or '' when it is blank,
+     * a 0000-.. placeholder or not a real date.
+     */
+    private static function observationDate(string $raw): string
+    {
+        $date = substr(trim($raw), 0, 10);
+        if ($date === '' || str_starts_with($date, '0000')) {
+            return '';
+        }
+
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+
+        return $parsed !== false && $parsed->format('Y-m-d') === $date ? $date : '';
     }
 }
