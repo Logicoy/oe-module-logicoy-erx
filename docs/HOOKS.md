@@ -112,7 +112,7 @@ module to them:
   showing for ever, and a release with no file would leave Manage Modules
   showing the previous version. So every release ships a file named
   `<previous>-to-<version.php>`, holding only a comment when the schema has not
-  changed (`sql/1_0_11-to-1_0_12_upgrade.sql` is one).
+  changed (`sql/1_0_11-to-1_0_12_upgrade.sql` and `sql/1_0_12-to-1_0_13_upgrade.sql` are).
 - Core does not report a statement that failed. `ModuleManagerListener::upgrade_sql()`
   runs after it and confirms the schema by running `install.sql`, with errors
   returned as the action's status.

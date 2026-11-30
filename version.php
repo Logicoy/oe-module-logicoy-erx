@@ -17,6 +17,6 @@
 
 $v_major = '1';
 $v_minor = '0';
-$v_patch = '12';
+$v_patch = '13';
 $v_realpatch = '0';
 $v_tag = '';

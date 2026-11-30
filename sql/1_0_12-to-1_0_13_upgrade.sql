@@ -1,0 +1,12 @@
+--
+--  1.0.13 changes nothing in the database.
+--
+--  Favorite medications and pharmacies are kept by LogiCoy against the
+--  prescriber's registration, so this module adds no table for them.
+--
+--  The file is here so that Manage Modules offers Upgrade SQL to an install
+--  on 1.0.12 and then shows 1.0.13: OpenEMR records the module version only
+--  when it has run an upgrade file.
+--
+--  license  https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
+--

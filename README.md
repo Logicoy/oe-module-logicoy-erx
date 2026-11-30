@@ -4,7 +4,7 @@ An OpenEMR custom module that connects a practice's OpenEMR installation to the
 LogiCoy eRx network.
 
 **Module Manager name:** LogiCoy eRx API  
-**Package version:** 1.0.12 (`version.php`)  
+**Package version:** 1.0.13 (`version.php`)  
 **Install directory name:** `oe-module-logicoy-erx`  
 **Namespace:** `LogiCoy\ERx`  
 **Author:** LogiCoy
@@ -38,6 +38,14 @@ git clone https://github.com/Logicoy/oe-module-logicoy-erx.git
 composer require logicoy/oe-module-logicoy-erx
 ```
 
+From 1.0.13 the package requires OpenEMR's own
+`openemr/oe-module-installer-plugin`, which places it at
+`interface/modules/custom_modules/oe-module-logicoy-erx`, where Manage Modules
+looks. OpenEMR's `composer.json` already allows that plugin to run. Versions
+up to 1.0.12 did not require it, so Composer left them under
+`vendor/logicoy/`, where OpenEMR does not see them: use 1.0.13 or later with
+Composer. To pin a version, add it: `logicoy/oe-module-logicoy-erx:1.0.13`.
+
 **Installer script** (for practices without git or composer)
 
 LogiCoy supplies a single self-extracting file,
@@ -50,8 +58,8 @@ unregistered list → **Register** → **Install** (creates the module's tables)
 → **Enable** → open the module's config icon to load credentials.
 
 The directory name must stay `oe-module-logicoy-erx`; it is how OpenEMR finds
-the module. No `composer install` is needed at runtime: the module has no
-dependencies beyond what OpenEMR ships.
+the module. No `composer install` is needed at runtime: the module runs on
+what OpenEMR ships.
 
 [docs/INSTALL.md](docs/INSTALL.md) is the full administrator guide, covering
 Docker installs, configuration, credentials, prescriber setup and background
@@ -159,6 +167,11 @@ None at runtime beyond what OpenEMR already ships. Every package would be
 distributed to client sites and has to be GPL v3 compatible, so the module uses
 core's Symfony EventDispatcher, `QueryUtils`, `CryptoGen` and `SystemLogger`
 rather than adding its own.
+
+`openemr/oe-module-installer-plugin` (GPL-3.0, OpenEMR's own Composer plugin)
+is required so that `composer require` places the module in
+`interface/modules/custom_modules/`. It acts at install time only; the module
+calls nothing in it, and the installer script and a git clone do not use it.
 
 `phpunit/phpunit` is a development dependency only and is not shipped.
 

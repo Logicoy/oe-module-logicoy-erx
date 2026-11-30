@@ -24,6 +24,8 @@ use LogiCoy\ERx\Identity\IdmeMfaService;
 use LogiCoy\ERx\Identity\IdmeMfaSessionStore;
 use LogiCoy\ERx\Identity\IdmeVerificationStore;
 use LogiCoy\ERx\Prescription\DraftMapper;
+use LogiCoy\ERx\Prescription\FavoriteInput;
+use LogiCoy\ERx\Prescription\FavoriteService;
 use LogiCoy\ERx\Prescription\HeldDraftException;
 use LogiCoy\ERx\Prescription\HeldDraftService;
 use LogiCoy\ERx\Prescription\HeldDraftStore;
@@ -304,6 +306,66 @@ try {
         }
 
         $respond(200, ['pharmacies' => $service->searchPharmacies($credential, $search['filters'])]);
+    }
+
+    // The prescriber's favorite medications and pharmacies. LogiCoy keeps
+    // them against the clinician registration, which is the one the
+    // credential resolved above names for the signed-in user: no request
+    // value says whose favorites are read or changed. No patient is involved.
+    if (str_starts_with($action, 'favorite-')) {
+        $favorites = new FavoriteService($backend);
+        // Field names only; what was sent stays out of the log.
+        $refuseFavorite = static function (array $fields, string $message) use ($respond, $userId, $action): never {
+            (new SystemLogger())->debug('LogiCoy favorite refused', [
+                'user' => $userId,
+                'action' => $action,
+                'fields' => $fields,
+            ]);
+            $respond(400, ['error' => $message]);
+        };
+
+        if ($action === 'favorite-drugs') {
+            $respond(200, $favorites->listDrugs($credential));
+        }
+
+        if ($action === 'favorite-pharmacies') {
+            $respond(200, ['favorites' => $favorites->listPharmacies($credential)]);
+        }
+
+        // The changes below are read from the POST body only.
+        if ($action === 'favorite-drug-add') {
+            $input = FavoriteInput::medication($_POST);
+            if ($input['problems'] !== []) {
+                $refuseFavorite($input['problems'], FavoriteInput::message($input['problems']));
+            }
+
+            $respond(200, ['favoriteId' => $favorites->addDrug($credential, $input['medication'])]);
+        }
+
+        if ($action === 'favorite-pharmacy-add') {
+            $pharmacyOrgId = FavoriteInput::pharmacyOrgId($_POST['pharmacyOrgId'] ?? null);
+            if ($pharmacyOrgId === null) {
+                $refuseFavorite(['pharmacyOrgId'], xl('The pharmacy chosen is not valid. Search for it again.'));
+            }
+
+            $respond(200, ['favoriteId' => $favorites->addPharmacy($credential, $pharmacyOrgId)]);
+        }
+
+        if ($action === 'favorite-drug-remove' || $action === 'favorite-pharmacy-remove') {
+            $favoriteId = FavoriteInput::id($_POST['favoriteId'] ?? null);
+            if ($favoriteId === null) {
+                $refuseFavorite(['favoriteId'], xl('Favorite not found. Reload the screen.'));
+            }
+            if ($action === 'favorite-drug-remove') {
+                $favorites->removeDrug($credential, $favoriteId);
+            } else {
+                $favorites->removePharmacy($credential, $favoriteId);
+            }
+
+            $respond(200, ['removed' => $favoriteId]);
+        }
+
+        $respond(400, ['error' => xl('Unknown action') . ': ' . $action]);
     }
 
     // The top bar badge: how many requests wait on the signed-in prescriber.

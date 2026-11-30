@@ -147,6 +147,7 @@
         var term = $('drug-search').value.trim();
         clearTimeout(searchTimer);
 
+        renderFavoriteDrugs();
         if (term.length < 3) {
             $('drug-results').hidden = true;
             return;
@@ -176,19 +177,33 @@
         box.innerHTML = drugs.map(function (d, i) {
             var meta = [d.strength, d.form, d.manufacturer, 'NDC ' + d.ndcNumber]
                 .filter(Boolean).join(' · ');
+            // Filled when this drug is already among the favorites.
+            var isFavorite = favoriteDrugWithNdc(d.ndcNumber);
             return '<div class="erx-result" tabindex="0" data-i="' + i + '">'
+                + (cfg.canSearch
+                    ? starButton(isFavorite, isFavorite ? 'In your favorites' : 'Save as favorite')
+                    : '')
                 + '<div class="name">' + esc(d.displayName || d.drugName)
                 + (d.isControlled ? ' <span class="badge badge-danger">C-' + esc(d.scheduleClass) + '</span>' : '')
                 + '</div><div class="meta">' + esc(meta) + '</div></div>';
         }).join('');
 
-        Array.prototype.forEach.call(box.querySelectorAll('.erx-result'), function (el) {
-            var pick = function () { chooseDrug(drugs[parseInt(el.dataset.i, 10)]); };
-            el.addEventListener('click', pick);
-            el.addEventListener('keydown', function (e) {
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
-            });
-        });
+        bindRows(
+            box,
+            function (i) { chooseDrug(drugs[i]); },
+            // A favorite keeps the directions and quantity as well, so the
+            // star chooses the drug and asks for those; it cannot save from
+            // the result alone.
+            function (i, star) {
+                if (star.classList.contains('is-fav')) {
+                    toast('This drug is already in your favorites. They are listed here when the search box is empty.',
+                        'info');
+                    return;
+                }
+                chooseDrug(drugs[i]);
+                requestFavoriteDrug();
+            }
+        );
     }
 
     function chooseDrug(drug) {
@@ -210,9 +225,17 @@
                 ? '<div class="small mt-1"><strong>Schedule ' + esc(drug.scheduleClass) + '.</strong> '
                   + esc(drug.controlledWarning || 'Controlled substance: EPCS, ID.me verification and two-factor authentication are required to send it.')
                   + '</div>'
+                : '')
+            + (cfg.canSearch
+                ? '<div class="erx-fav-line"><button type="button" class="btn btn-link btn-sm p-0 fav">'
+                  + '&#9734; Save as favorite</button></div>'
                 : '');
 
         chosen.querySelector('.clear').addEventListener('click', clearDrug);
+        if (chosen.querySelector('.fav')) {
+            chosen.querySelector('.fav').addEventListener('click', requestFavoriteDrug);
+        }
+        renderFavoriteDrugs();
         updateSaveState();
     }
 
@@ -222,7 +245,205 @@
         $('drugName').value = '';
         $('isControlled').value = 'false';
         $('drug-chosen').hidden = true;
+        renderFavoriteDrugs();
         updateSaveState();
+    }
+
+    /* ── result rows ─────────────────────────────────────── */
+
+    // Rows of a list of results or favorites. A click, Enter or Space on a
+    // row picks it; the star inside a row is a button of its own.
+    function bindRows(box, onPick, onStar) {
+        Array.prototype.forEach.call(box.querySelectorAll('.erx-result'), function (el) {
+            var i = parseInt(el.dataset.i, 10);
+            el.addEventListener('click', function (e) {
+                var star = e.target.closest('.erx-fav-star');
+                if (star) {
+                    onStar(i, star);
+                    return;
+                }
+                onPick(i);
+            });
+            el.addEventListener('keydown', function (e) {
+                if (e.target === el && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    onPick(i);
+                }
+            });
+        });
+    }
+
+    function starButton(isFavorite, labelOverride) {
+        var label = labelOverride || (isFavorite ? 'Remove from favorites' : 'Add to favorites');
+        return '<button type="button" class="erx-fav-star' + (isFavorite ? ' is-fav' : '') + '" title="' + label
+            + '" aria-label="' + label + '" aria-pressed="' + (isFavorite ? 'true' : 'false') + '">'
+            + (isFavorite ? '&#9733;' : '&#9734;') + '</button>';
+    }
+
+    /* ── favorite medications ────────────────────────────── */
+
+    // The prescriber's own list, kept by LogiCoy against their registration.
+    // It is offered while no drug is chosen and nothing is being searched
+    // for; picking one fills the drug and the directions saved with it.
+    var favDrugs = [];
+    var favDrugsNote = '';
+    var favPickSeq = 0;
+
+    function loadFavoriteDrugs() {
+        if (!cfg.canSearch) { return; }
+        call('favorite-drugs').then(function (data) {
+            favDrugs = data.favorites || [];
+            var compounds = parseInt(data.compoundsNotShown, 10) || 0;
+            var wrap = $('drug-favs');
+            favDrugsNote = compounds > 0
+                ? wrap.dataset.compound + ': ' + compounds + '. ' + wrap.dataset.compoundWhy
+                : '';
+        }).catch(function (e) {
+            favDrugs = [];
+            favDrugsNote = 'Your favorite medications could not be loaded: ' + e.message;
+        }).then(renderFavoriteDrugs);
+    }
+
+    function renderFavoriteDrugs() {
+        var box = $('drug-favs-list');
+        var note = $('drug-favs-note');
+        var searching = $('drug-search').value.trim() !== '';
+        $('drug-favs').hidden = !!chosenDrug || searching || (!favDrugs.length && !favDrugsNote);
+        note.hidden = !favDrugsNote;
+        note.textContent = favDrugsNote;
+        box.hidden = !favDrugs.length;
+
+        box.innerHTML = favDrugs.map(function (f, i) {
+            var meta = [
+                f.sig,
+                f.quantity ? 'Qty ' + f.quantity : '',
+                f.daysSupply ? f.daysSupply + ' days' : '',
+                f.refills !== '' ? f.refills + ' refills' : ''
+            ].filter(Boolean).join(' · ');
+            // Without an id the backend has nothing to remove it by.
+            return '<div class="erx-result" tabindex="0" data-i="' + i + '">'
+                + (f.favoriteId ? starButton(true) : '')
+                + '<div class="name">' + esc(f.displayName || f.drugName)
+                + (f.isControlled ? ' <span class="badge badge-danger">C-' + esc(f.scheduleClass) + '</span>' : '')
+                + (f.isActive === false ? ' <span class="badge badge-secondary">Inactive</span>' : '')
+                + '</div><div class="meta">' + esc(meta) + '</div></div>';
+        }).join('');
+
+        bindRows(
+            box,
+            function (i) { useFavoriteDrug(favDrugs[i]); },
+            function (i, star) { removeFavoriteDrug(favDrugs[i], star); }
+        );
+    }
+
+    // Fill the form from a favorite. The drug is looked up again by its NDC,
+    // so its schedule and warning are the directory's of today and not
+    // whatever was true when the favorite was saved; when the lookup has
+    // nothing for it the favorite's own details are used, and api.php and
+    // the backend decide on save and on send as they do for any draft.
+    function useFavoriteDrug(f) {
+        var seq = ++favPickSeq;
+        var saved = {
+            ndcNumber: f.ndcNumber,
+            drugName: f.drugName,
+            displayName: f.displayName,
+            isControlled: f.isControlled === true,
+            scheduleClass: f.scheduleClass,
+            controlledWarning: f.controlledWarning
+        };
+        var use = function (drug) {
+            // Something else was chosen while the lookup was out.
+            if (seq !== favPickSeq || chosenDrug) { return; }
+            $('sig').value = f.sig || '';
+            $('quantity').value = f.quantity || '';
+            $('daysSupply').value = f.daysSupply || '';
+            $('refills').value = f.refills || '0';
+            chooseDrug(drug);
+        };
+
+        var digits = String(f.ndcNumber || '').replace(/\D/g, '');
+        if (digits.length < 9) {
+            use(saved);
+            return;
+        }
+        $('drug-favs-list').innerHTML = '<div class="erx-spinner">Loading...</div>';
+        call('drug-search', { term: digits }).then(function (data) {
+            var match = (data.drugs || []).filter(function (d) {
+                return String(d.ndcNumber || '').replace(/\D/g, '') === digits;
+            })[0];
+            use(match || saved);
+        }).catch(function () {
+            use(saved);
+        });
+    }
+
+    function removeFavoriteDrug(f, star) {
+        window.erxConfirm({
+            title: 'Remove favorite',
+            message: 'Remove ' + (f.displayName || f.drugName || 'this medication') + ' from your favorite medications?',
+            confirmText: 'Remove',
+            danger: true
+        }).then(function (ok) {
+            if (!ok) { return; }
+            star.disabled = true;
+            call('favorite-drug-remove', { favoriteId: f.favoriteId }).then(function () {
+                toast('Removed from your favorite medications.', 'success');
+                loadFavoriteDrugs();
+            }).catch(function (e) {
+                star.disabled = false;
+                toast(e.message, 'danger');
+            });
+        });
+    }
+
+    function favoriteDrugWithNdc(ndcNumber) {
+        var digits = String(ndcNumber || '').replace(/\D/g, '');
+        return digits !== '' && favDrugs.some(function (f) {
+            return String(f.ndcNumber || '').replace(/\D/g, '') === digits;
+        });
+    }
+
+    // Every "Save as favorite" on the screen comes here: the star on a search
+    // result, the link under the chosen drug and the button under the
+    // directions. A favorite is the drug with its directions and quantity
+    // (LogiCoy requires all three), so when one is missing the prescriber is
+    // told which and taken to it, and nothing is saved yet.
+    function requestFavoriteDrug() {
+        if (!cfg.canSearch) { return; }
+        if (!$('ndcNumber').value || !$('drugName').value) {
+            toast('Choose a drug first. A favorite keeps the drug with its directions and quantity.', 'info');
+            $('drug-search').focus();
+            return;
+        }
+        var needed = $('sig').value.trim() === '' ? $('sig')
+            : ($('quantity').value.trim() === '' ? $('quantity') : null);
+        if (needed) {
+            toast('A favorite keeps the directions and quantity too. Enter them, then press Save as favorite.', 'info');
+            needed.focus();
+            needed.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
+        saveFavoriteDrug();
+    }
+
+    function saveFavoriteDrug() {
+        var btn = $('btn-fav-drug');
+        btn.disabled = true;
+        call('favorite-drug-add', {
+            ndcNumber: $('ndcNumber').value,
+            drugName: $('drugName').value,
+            sig: $('sig').value.trim(),
+            quantity: $('quantity').value.trim(),
+            daysSupply: $('daysSupply').value.trim(),
+            refills: $('refills').value.trim()
+        }).then(function () {
+            toast(btn.dataset.saved, 'success');
+            loadFavoriteDrugs();
+        }).catch(function (e) {
+            toast(e.message, 'danger');
+        }).then(function () {
+            btn.disabled = false;
+        });
     }
 
     /* ── pharmacy search ─────────────────────────────────── */
@@ -231,12 +452,15 @@
     // and the send-time picker. Same fields, different ids.
     function pharmacyFields(prefix) {
         return {
+            prefix: prefix,
             name: $(prefix + '-name'),
             city: $(prefix + '-city'),
             state: $(prefix + '-state'),
             zip: $(prefix + '-zip'),
             box: $(prefix + '-results'),
-            note: $(prefix + '-chart')
+            note: $(prefix + '-chart'),
+            favs: $(prefix + '-favs'),
+            favsList: $(prefix + '-favs-list')
         };
     }
 
@@ -253,6 +477,7 @@
         var box = f.box;
         box.hidden = false;
         box.innerHTML = '<div class="erx-spinner">Searching...</div>';
+        shownPharmacies[f.prefix] = null;
 
         return call('pharmacy-search', {
             name: f.name.value.trim(),
@@ -266,27 +491,118 @@
                     box.innerHTML = '<div class="erx-spinner">No pharmacies found.</div>';
                     return 0;
                 }
-                box.innerHTML = list.map(function (p, i) {
-                    var meta = [p.address, p.city, p.state, p.postalCode].filter(Boolean).join(', ');
-                    return '<div class="erx-result" tabindex="0" data-i="' + i + '">'
-                        + '<div class="name">' + esc(p.name)
-                        + (p.isMailOrder ? ' <span class="badge badge-info">Mail order</span>' : '')
-                        + '</div><div class="meta">' + esc(meta) + '</div></div>';
-                }).join('');
-
-                Array.prototype.forEach.call(box.querySelectorAll('.erx-result'), function (el) {
-                    var pick = function () { onPick(list[parseInt(el.dataset.i, 10)]); };
-                    el.addEventListener('click', pick);
-                    el.addEventListener('keydown', function (e) {
-                        if (e.key === 'Enter') { e.preventDefault(); pick(); }
-                    });
-                });
+                shownPharmacies[f.prefix] = { list: list, onPick: onPick };
+                renderPharmacyRows(box, list, onPick);
                 return list.length;
             })
             .catch(function (e) {
                 box.innerHTML = '<div class="erx-spinner">' + esc(e.message) + '</div>';
                 return -1;
             });
+    }
+
+    // Pharmacies as rows, for search results and for the favorites list.
+    // Each carries a star: filled when the pharmacy is a favorite.
+    function renderPharmacyRows(box, list, onPick) {
+        box.innerHTML = list.map(function (p, i) {
+            var meta = [p.address, p.city, p.state, p.postalCode].filter(Boolean).join(', ');
+            return '<div class="erx-result" tabindex="0" data-i="' + i + '">'
+                + (cfg.canSearch ? starButton(!!favoritePharmacy(p.organizationId)) : '')
+                + '<div class="name">' + esc(p.name)
+                + (p.isMailOrder ? ' <span class="badge badge-info">Mail order</span>' : '')
+                + '</div><div class="meta">' + esc(meta) + '</div></div>';
+        }).join('');
+
+        bindRows(
+            box,
+            function (i) { onPick(list[i]); },
+            function (i, star) { toggleFavoritePharmacy(list[i], star); }
+        );
+    }
+
+    /* ── favorite pharmacies ─────────────────────────────── */
+
+    // The prescriber's own list, kept by LogiCoy. Its entries are directory
+    // pharmacies, so one is picked exactly as a search result is.
+    var favPharmacies = [];
+    // What each search is showing, so its stars follow the favorites.
+    var shownPharmacies = {};
+    // The pharmacy shown as chosen on the form.
+    var formPharmacy = null;
+
+    function favoritePharmacy(organizationId) {
+        return favPharmacies.filter(function (p) {
+            return String(p.organizationId) === String(organizationId);
+        })[0] || null;
+    }
+
+    function loadFavoritePharmacies() {
+        if (!cfg.canSearch) { return Promise.resolve(); }
+        return call('favorite-pharmacies').then(function (data) {
+            favPharmacies = data.favorites || [];
+        }).catch(function () {
+            // The screen works without them: the search is still there.
+            favPharmacies = [];
+        }).then(renderFavoritePharmacies);
+    }
+
+    function renderFavoritePharmacies() {
+        [[FORM_PHARMACY, choosePharmacy], [PICKER_PHARMACY, setPickerPharmacy]].forEach(function (place) {
+            var f = pharmacyFields(place[0]);
+            f.favs.hidden = !favPharmacies.length;
+            renderPharmacyRows(f.favsList, favPharmacies, place[1]);
+
+            var shown = shownPharmacies[place[0]];
+            if (shown) { renderPharmacyRows(f.box, shown.list, shown.onPick); }
+        });
+        renderChosenFavorite();
+    }
+
+    function toggleFavoritePharmacy(p, button) {
+        var favorite = favoritePharmacy(p.organizationId);
+        var run = function () {
+            button.disabled = true;
+            var request = favorite
+                ? call('favorite-pharmacy-remove', { favoriteId: favorite.favoriteId })
+                : call('favorite-pharmacy-add', { pharmacyOrgId: p.organizationId });
+            request.then(function () {
+                toast(favorite ? 'Removed from your favorite pharmacies.' : 'Added to your favorite pharmacies.',
+                    'success');
+                return loadFavoritePharmacies();
+            }).catch(function (e) {
+                button.disabled = false;
+                toast(e.message, 'danger');
+            });
+        };
+
+        if (!favorite) {
+            run();
+            return;
+        }
+        if (!favorite.favoriteId) {
+            toast('This favorite cannot be removed from this screen.', 'danger');
+            return;
+        }
+        window.erxConfirm({
+            title: 'Remove favorite',
+            message: 'Remove ' + (p.name || 'this pharmacy') + ' from your favorite pharmacies?',
+            confirmText: 'Remove',
+            danger: true
+        }).then(function (ok) {
+            if (ok) { run(); }
+        });
+    }
+
+    // Under the pharmacy chosen on the form: keep it as a favorite, or drop it.
+    function renderChosenFavorite() {
+        var line = $('ph-chosen-fav');
+        if (!line || !formPharmacy || !cfg.canSearch) { return; }
+        var isFavorite = !!favoritePharmacy(formPharmacy.organizationId);
+        line.innerHTML = '<button type="button" class="btn btn-link btn-sm p-0">'
+            + (isFavorite ? '&#9733; In your favorites. Remove' : '&#9734; Add to favorites') + '</button>';
+        line.querySelector('button').addEventListener('click', function () {
+            toggleFavoritePharmacy(formPharmacy, this);
+        });
     }
 
     /* ── the pharmacy on the patient's chart ─────────────── */
@@ -369,6 +685,7 @@
             return;
         }
         lastPharmacy = p;
+        formPharmacy = p;
         $('pharmacyOrgId').value = p.organizationId;
         $('pharmacyName').value = p.name || '';
         $('ph-results').hidden = true;
@@ -382,13 +699,16 @@
             + (p.isMailOrder ? ' <span class="badge badge-info">Mail order</span>' : '') + '</div>'
             + '<div class="meta small">'
             + esc([p.address, p.city, p.state, p.postalCode].filter(Boolean).join(', ')) + '</div>'
-            + '<div class="meta small">Stays selected for the next prescription for this patient.</div>';
+            + '<div class="meta small">Stays selected for the next prescription for this patient.</div>'
+            + '<div class="erx-fav-line" id="ph-chosen-fav"></div>';
         chosen.querySelector('.clear').addEventListener('click', clearPharmacy);
+        renderChosenFavorite();
         markInvalid('pharmacy', false);
         updateSaveState();
     }
 
     function clearPharmacy() {
+        formPharmacy = null;
         $('pharmacyOrgId').value = '';
         $('pharmacyName').value = '';
         $('ph-chosen').hidden = true;
@@ -556,6 +876,7 @@
             + '<div class="meta small">NDC ' + esc(d.ndcNumber) + '</div>';
         chosen.querySelector('.clear').addEventListener('click', clearDrug);
         $('drug-results').hidden = true;
+        renderFavoriteDrugs();
 
         // The draft's pharmacy is not in the listing, so it is not shown;
         // leaving the pick empty keeps it, and choosing one replaces it. A
@@ -705,6 +1026,7 @@
         picker.onSend = onSend;
         $('erx-ph-modal-drug').textContent = card.dataset.drug || '';
         $('erx-ph-modal-results').hidden = true;
+        shownPharmacies[PICKER_PHARMACY] = null;
         var f = pharmacyFields(PICKER_PHARMACY);
         f.name.value = '';
         f.city.value = '';
@@ -1047,6 +1369,8 @@
         $('btn-refresh').addEventListener('click', function (e) { e.preventDefault(); loadDrafts(); });
         $('rx-form').addEventListener('submit', saveDraft);
         $('btn-cancel-edit').addEventListener('click', cancelEdit);
+        $('btn-fav-drug').disabled = !cfg.canSearch;
+        $('btn-fav-drug').addEventListener('click', requestFavoriteDrug);
         $('drafts').addEventListener('click', onDraftAction);
         if ($('erx-mfa-cancel')) {
             $('erx-mfa-cancel').addEventListener('click', closeMfa);
@@ -1065,6 +1389,8 @@
         loadDrafts();
         loadSent();
         loadRequests();
+        loadFavoriteDrugs();
+        loadFavoritePharmacies();
         startMfaCountdown();
         updateMissing();
         if (!$('pharmacyOrgId').value) {

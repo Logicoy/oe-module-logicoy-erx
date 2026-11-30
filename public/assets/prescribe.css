@@ -68,6 +68,21 @@
 .erx-result .name { font-weight: 600; }
 .erx-result .meta { font-size: 12px; color: #6c757d; }
 
+/* A prescriber's favorites: a short list above or under a search, and the
+   star that adds or removes one. */
+.erx-favs { margin: 8px 0; }
+.erx-favs-title { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: #495057; }
+.erx-favs .erx-results { max-height: 190px; }
+.erx-fav-star {
+    float: right; margin-left: 8px; padding: 0 4px;
+    border: 0; background: none; font-size: 20px; line-height: 1.1; color: #6c757d; cursor: pointer;
+}
+.erx-fav-star.is-fav { color: #c98a00; }
+.erx-fav-star:hover, .erx-fav-star:focus { color: #8a5f00; outline: none; }
+.erx-fav-star:disabled { cursor: default; opacity: .5; }
+.erx-fav-save { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.erx-chosen .erx-fav-line { margin-top: 4px; }
+
 .erx-chosen {
     padding: 8px 10px; border: 1px solid #b8daff; background: #eef5fb; border-radius: 4px;
 }

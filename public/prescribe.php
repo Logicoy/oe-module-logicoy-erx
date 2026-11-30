@@ -340,6 +340,18 @@ try {
                             <div id="drug-results" class="erx-results" hidden></div>
                             <div id="drug-chosen" class="erx-chosen" hidden></div>
                             <div class="invalid-feedback" data-for="drug"><?php echo xlt('Choose a drug from the search results.'); ?></div>
+                            <?php
+                            // The prescriber's own favorites, kept by LogiCoy and
+                            // read through api.php. Shown while no drug is chosen
+                            // and nothing is being searched for.
+                            ?>
+                            <div id="drug-favs" class="erx-favs" hidden
+                                 data-compound="<?php echo xla('Compound favorites not shown here'); ?>"
+                                 data-compound-why="<?php echo xla('This screen prescribes one drug at a time.'); ?>">
+                                <div class="erx-favs-title"><?php echo xlt('Your favorite medications'); ?></div>
+                                <div id="drug-favs-list" class="erx-results"></div>
+                                <div id="drug-favs-note" class="small text-muted mt-1" hidden></div>
+                            </div>
                         </section>
 
                         <?php // 2. How it is taken and how much. ?>
@@ -385,6 +397,16 @@ try {
                                     <?php echo xlt('The pharmacy may not substitute a generic.'); ?>
                                 </div>
                             </div>
+                            <div class="erx-fav-save">
+                                <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-fav-drug" disabled
+                                        data-saved="<?php echo xla('Saved to your favorite medications.'); ?>">
+                                    <span aria-hidden="true">&#9734;</span>
+                                    <?php echo xlt('Save as favorite'); ?>
+                                </button>
+                                <span class="small text-muted">
+                                    <?php echo xlt('Keeps this drug with its directions, quantity, days supply and refills for next time.'); ?>
+                                </span>
+                            </div>
                         </section>
 
                         <?php
@@ -405,6 +427,10 @@ try {
                                  data-keep="<?php echo xla('This draft keeps the pharmacy it was saved with. Search below only to change it.'); ?>"
                                  data-none="<?php echo xla('This draft has no pharmacy yet. Choose one now, or when you send it.'); ?>"></div>
                             <div id="ph-search">
+                                <div id="ph-favs" class="erx-favs" hidden>
+                                    <div class="erx-favs-title"><?php echo xlt('Your favorite pharmacies'); ?></div>
+                                    <div id="ph-favs-list" class="erx-results"></div>
+                                </div>
                                 <?php // The pharmacy on the patient's chart, offered as a search (PatientPharmacy). ?>
                                 <div id="ph-chart" class="erx-keep small" hidden
                                      data-found="<?php echo xla('On the chart for this patient'); ?>"
@@ -547,6 +573,10 @@ try {
         </p>
         <div id="erx-ph-modal-chosen" class="erx-chosen" hidden></div>
         <div id="erx-ph-modal-search">
+            <div id="erx-ph-modal-favs" class="erx-favs" hidden>
+                <div class="erx-favs-title"><?php echo xlt('Your favorite pharmacies'); ?></div>
+                <div id="erx-ph-modal-favs-list" class="erx-results"></div>
+            </div>
             <?php // The pharmacy on the patient's chart, offered as a search (PatientPharmacy). ?>
             <div id="erx-ph-modal-chart" class="erx-keep small" hidden
                  data-found="<?php echo xla('On the chart for this patient'); ?>"

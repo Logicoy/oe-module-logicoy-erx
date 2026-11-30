@@ -4,7 +4,7 @@
 |---|---|---|
 | 1.0.0 – 1.0.5 | 7.0.0 – 7.0.3 | Developed and tested against 7.0.3. |
 | 1.0.6 | 7.0.0 – 8.2.0 | Verified against 8.2.0. Support for 7.x is by fallback and has not been re-verified since the session change below. |
-| 1.0.7 – 1.0.12 | 7.0.0 – 8.3.0 | Verified against 8.3.0. The top bar button (1.0.10) needs `OpenEMR\Events\Main\Tabs\RenderEvent` and is skipped without it. |
+| 1.0.7 – 1.0.13 | 7.0.0 – 8.3.0 | Verified against 8.3.0. The top bar button (1.0.10) needs `OpenEMR\Events\Main\Tabs\RenderEvent` and is skipped without it. |
 
 ## Minimum version: 7.0.0
 

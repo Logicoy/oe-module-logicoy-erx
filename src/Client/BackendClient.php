@@ -91,6 +91,15 @@ class BackendClient
     public const ENDPOINT_DRUG_SEARCH_BY_NDC = '/v1/drug/details/search/by/ndc';
     public const ENDPOINT_PHARMACY_SEARCH = '/v1/pharmacy/details/search';
 
+    // A prescriber's own favorites. LogiCoy keeps them against the clinician
+    // registration; the module holds no copy.
+    public const ENDPOINT_FAVORITE_DRUG_LIST = '/v1/prescriber/favorite/drug/list';
+    public const ENDPOINT_FAVORITE_DRUG_ADD = '/v1/prescriber/favorite/drug/add';
+    public const ENDPOINT_FAVORITE_DRUG_REMOVE = '/v1/prescriber/favorite/drug/remove';
+    public const ENDPOINT_FAVORITE_PHARMACY_LIST = '/v1/prescriber/favorite/pharmacy/list';
+    public const ENDPOINT_FAVORITE_PHARMACY_ADD = '/v1/prescriber/favorite/pharmacy/add';
+    public const ENDPOINT_FAVORITE_PHARMACY_REMOVE = '/v1/prescriber/favorite/pharmacy/delete';
+
     private GlobalConfig $config;
     private CredentialStore $credentials;
     private TokenProvider $tokenProvider;

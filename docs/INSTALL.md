@@ -27,6 +27,12 @@ or, from the OpenEMR root:
 composer require logicoy/oe-module-logicoy-erx
 ```
 
+Use 1.0.13 or later with Composer. From that version the package brings in
+OpenEMR's module installer plugin, which puts it in
+`interface/modules/custom_modules/`. Earlier versions were left under
+`vendor/logicoy/`, where OpenEMR does not look for modules. To stay on one
+version, name it: `composer require logicoy/oe-module-logicoy-erx:1.0.13`.
+
 Otherwise, LogiCoy supplies a single installer file, `install-oe-module-logicoy-erx-<version>.sh`.
 It carries the whole module inside it — there is nothing else to download.
 
@@ -93,7 +99,7 @@ After the new files are in place, finish the upgrade in OpenEMR:
    repeat, and the row then shows the new version with the button gone.
 
 Every release has an upgrade file, so the button appears after every update,
-including one that changes nothing in the database (1.0.12 is one).
+including one that changes nothing in the database (1.0.12 and 1.0.13 are).
 
 Module 1.0.11 adds a table (`logicoy_erx_held_draft`) for prescriptions saved
 before a pharmacy is chosen, and **Upgrade SQL** is what creates it. Until it
@@ -569,6 +575,42 @@ screen never selects a pharmacy by itself. If the directory has no pharmacy of
 that name in that place, the search is repeated without the name and the
 screen says so. For this to work the pharmacy needs an address in
 **Administration, Practice, Pharmacies**.
+
+## 6d. Favorite medications and pharmacies (from 1.0.13)
+
+Each prescriber has their own favorites. LogiCoy keeps them against the
+prescriber's registration, so they are the same at every facility the
+prescriber works at, and the module stores no copy in OpenEMR. There is no
+database change in 1.0.13.
+
+**Favorite medications.** A favorite is a drug together with its directions
+and quantity, so it is saved from the form: choose a drug, fill in the
+directions and the quantity, then press **Save as favorite** under step 2.
+Days supply and refills are saved with it when they are filled in. Every drug
+in the search results also has a star, and the chosen drug has **Save as
+favorite** under it: both take you to the directions and quantity when those
+are still empty, and save once they are filled in. The favorites are listed
+under the drug search while no drug is chosen: pick one and the drug, its
+directions, quantity, days supply and refills are filled in, ready to change
+or save. The drug is looked up again when it is picked, so a controlled
+substance is still marked and handled as one.
+
+Removing a favorite medication from this screen needs the LogiCoy service to
+return the favorite's id in its list. On 2026-11-30 the staging service did
+not, so the star that removes a medication is not shown; it appears by itself
+once the service returns the id. Favorite pharmacies are not affected.
+
+**Favorite pharmacies.** Every pharmacy in the search results has a star:
+press it to add the pharmacy to your favorites, and again to remove it. The
+pharmacy chosen on the form has **Add to favorites** under it as well. Your
+favorite pharmacies are listed above the pharmacy search, on the form and
+when you are asked for a pharmacy on sending; pick one as you would a search
+result.
+
+Not in 1.0.13: changing a favorite medication in place, and compound
+favorites. A compound saved in LogiCoy's own screens is
+counted under the list but not shown, because this screen prescribes one drug
+at a time.
 
 ## 7. Verify
 
